@@ -61,6 +61,32 @@ validan con `ruff` e import.
 
 ## Bitácora de la sesión de hoy (TDD aplicado)
 
+### Sesión 2026-12-09 — tokens del proxy por asesor para los remotos por VPN (754 → 795 tests)
+- **`tests/test_tokens_agentes.py`** (nuevo, +15): el token se devuelve una vez y en el archivo solo queda el
+  SHA-256; icacls con SID; revocar corta a uno solo (relectura por mtime); el listado no expone el hash; nombres
+  inválidos (comillas, `;`, salto de línea, >40) y duplicados; ventana por minuto y por 24 h. Rojo: el módulo no
+  existía.
+- **`tests/test_proxy.py`** (+12, fixture `remotos`):
+  - desde `100.x` con token compartido → 401; con token personal → 200; revocado → 401; IP fuera de rango → 403;
+  - la LAN con el token compartido sigue en 200;
+  - 429 al pasar el tope (no cuenta `/api/version` ni `/api/capas` ni el token compartido);
+  - la bitácora jsonl no trae DNI ni coordenadas;
+  - valores por defecto de la configuración.
+  - Rojo por `AttributeError` (faltaban `get_verificador_tokens` y los campos de config).
+  - `conftest.py` aísla `TOKENS_AGENTES_PATH` y la bitácora (autouse), para que un test nunca lea los tokens
+    reales de la PC del proxy.
+- **`tests/test_client.py`** (+3): 429 → `ProxyLimiteError`, terminal y sin reintentos; el 401 muestra el
+  `detail` del proxy.
+- **`tests/test_capas_gui.py`** (+1): `linea_estado` ya no culpa a WinForce por un 429 o un token rechazado.
+- **`tests/test_owner_app.py`** (+9):
+  - subcomando elevado `--asesores crear|listar|revocar`;
+  - nombre e id validados **antes** del UAC (van en el `-ArgumentList` de PowerShell);
+  - `filas_asesores`.
+  - **Trampa**: sin el subcomando, `main()` abría la consola real y el test se colgaba. El helper reemplaza
+    `OwnerApp` por una función que falla.
+- **`tests/test_build_ps1.py`** (+1): `tokens_agentes.json/.tmp` y `logs/consultas_remotas.jsonl` ignorados por git.
+- Verificación visual: diálogo real con datos de ejemplo (filas en orden; la consola sigue en 650 × 836).
+
 ### Sesión 2026-11-03 — tarjetas del resultado, fraude informativo y confirmación de 1 s (683 → 703 tests)
 - **Confirmación de muerte 3 s → 1 s** (`tests/test_proxy.py`, +1): el conftest pone la espera en 0, así que el
   test lee el valor de `server.py` con `ast`. Rojo con 3.0; verde con 1.0. Motivo: medido en vivo, 3 de los

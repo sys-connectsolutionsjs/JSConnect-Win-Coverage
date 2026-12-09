@@ -113,3 +113,15 @@ def autologin_freno_path(monkeypatch, tmp_path):
     ruta = tmp_path / "autologin_freno.json"
     monkeypatch.setattr(server, "FRENO_PATH", ruta)
     return ruta
+
+
+@pytest.fixture(autouse=True)
+def asesores_remotos_aislados(monkeypatch, tmp_path):
+    """Los tokens por asesor y su bitacora viven junto al proxy real: en la PC del proxy
+    un test leeria tokens verdaderos o ensuciaria `logs/consultas_remotas.jsonl`."""
+    from validator_app.proxy import server
+
+    monkeypatch.setattr(server, "TOKENS_AGENTES_PATH", tmp_path / "tokens_agentes.json")
+    monkeypatch.setattr(server, "CONSULTAS_REMOTAS_LOG_PATH", tmp_path / "consultas.jsonl")
+    monkeypatch.setattr(server, "_verificador_tokens", None)
+    monkeypatch.setattr(server, "_limite_consultas", None)

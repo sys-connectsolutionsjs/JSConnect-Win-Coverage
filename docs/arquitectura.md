@@ -18,11 +18,13 @@ flowchart LR
     P -->|1 IP, 1-2 sesiones| WF[WinForce\nappwinforce.win.pe]
     WF --> EQ[Equifax API\napi.latam.equifax.com]
 
-    subgraph REMOTO[Futuro: Agentes Remotos]
-        R1[Agente Remoto\nLaptop] --> VPN[Tailscale/\nWireGuard]
-        R2[Agente Remoto\nLaptop] --> VPN
-        VPN --> P
+    subgraph REMOTO[Agentes Remotos - VPN NetBird]
+        R1[Agente Remoto\nPC personal] --> VPN[Túnel WireGuard\nNetBird]
+        R2[Agente Remoto\nPC personal] --> VPN
+        VPN -->|solo TCP 8080\ntoken personal| P
     end
+
+    NB[Central NetBird\nOracle Cloud Free] -.->|llaves y reglas| VPN
 
     subgraph ADMIN[Administración]
         OWNER[Consola Owner\nllave privada RSA] -->|código firmado| A1
@@ -40,7 +42,8 @@ Vistas detalladas (clases, componentes, estados, secuencias) en
 ### Agentes (25 máquinas LAN hoy, 41 previstas)
 - **Ejecutable**: `JSConnect-Win-Coverage.exe` (PyInstaller, portable)
 - **Comunicación**: HTTP POST a `http://<proxy-ip>:8080/api/cobertura` y `/api/score`
-- **Autenticación**: Header `X-Proxy-Token` (token compartido)
+- **Autenticación**: Header `X-Proxy-Token`: token compartido en la LAN; **token personal** por
+  asesor en los remotos que llegan por la VPN (ver "Control de acceso al proxy")
 - **Configuración**: URL del proxy (`http://<IP>:8080`) + token guardados en **Windows Keyring** (`JSWinClient`/`proxy_url` y `JSWinClient`/`proxy_token`)
 - **Modo standalone**: Si no hay config proxy → usa `validator_app.core.api` directo (desarrollo/pruebas)
 
@@ -80,7 +83,8 @@ Vistas detalladas (clases, componentes, estados, secuencias) en
   la cookie ~1 vez por jornada; aún sin re-login automático). Config: `keepalive_enabled`,
   `keepalive_interval_seconds`.
 - **Autenticación**:
-  - `/api/*`: `X-Proxy-Token` + IP en rangos LAN permitidos (loopback siempre)
+  - `/api/*`: `X-Proxy-Token` + IP en rangos LAN/VPN permitidos (loopback siempre); desde la
+    VPN (`redes_vpn`) solo vale el token personal del asesor
   - `/admin/*`: `X-Admin-Key` + **solo desde 127.0.0.1** (no viaja por LAN: el admin
     key expone el `proxy_token` vía `/admin/config`, así que nunca se acepta remoto)
   - Detalle y FAQ en "Control de acceso al proxy" (abajo)
@@ -176,7 +180,7 @@ Decide la zona **antes** de gastar una consulta de score (cada una consume una p
 | # | Decisión | Rationale | Impacto si cambia |
 |---|----------|-----------|-------------------|
 | 1 | **Proxy = Stateless** (salvo sesión WinForce) | Permite múltiples proxies detrás de load balancer futuro | Requiere session store compartido (Redis) |
-| 2 | **Token único compartido** (no por máquina) | Simplicidad operativa; seguridad por LAN + VPN | Si se filtra token → rotar en proxy + redistribuir a todos los agentes |
+| 2 | **Token compartido en la LAN + token personal por asesor desde la VPN** (2026-12-09; antes, un único token para todos) | En la oficina, simplicidad operativa. En PCs personales el compartido terminaría filtrándose: el personal se revoca uno a uno, tiene límite y deja registro | Si se filtra el compartido → rotar en proxy + redistribuir a los agentes de la LAN (desde la VPN no sirve). Si se filtra uno personal → revocar solo ese |
 | 3 | **FastAPI + uvicorn** (no stdlib) | Concurrencia real, validación automática, docs Swagger | Más deps (+~10MB .exe proxy), pero cero bugs de concurrencia |
 | 4 | **config.yaml gitignored** + `config.yaml.example` en repo | Cero secretos en GitHub público | Owner debe generar config.yaml en instalación |
 | 5 | **Requirements separados** (`requirements-proxy.txt`) | .exe agentes no arrastra fastapi/uvicorn | Dos archivos requirements; documentado en README_PROXY.md |
@@ -184,6 +188,7 @@ Decide la zona **antes** de gastar una consulta de score (cada una consume una p
 | 7 | **Auto-recuperación de sesión** en proxy (120s idle) | Agentes no ven errores de sesión expirada mientras la cookie del keyring siga viva | Lógica en `ProxyValidatorAPI.auto_relogin_if_needed()` / `_relogin_silent()` (`server.py`); revalida la última `PHPSESSID` del keyring y **deja rastro en el log** de cada fallo (cookie expirada vs. fallo de red) |
 | 8 | **Geodata vacíos en score_cliente** | Servidor WinForce los rellena o no son obligatorios | Si WinForce cambia y exige geodata → replicar Equifax OAuth |
 | 9 | **Keepalive "latido perezoso"** (ping solo tras N min sin tráfico real) | Mantiene la sesión viva en huecos sin martillear la cuenta de Win con consultas fantasma | `_keepalive_loop` / `ProxyValidatorAPI._keepalive_tick` (`server.py`). Las sesiones mueren cuando otra persona inicia sesión con la misma cuenta (log 2026-10-21; no hay tope de 9.5 h) → aviso al owner, aún sin re-login automático (SSO de Microsoft) |
+| 10 | **Remotos por VPN NetBird propia** en una VM de Oracle Cloud Always Free (2026-12-09) | La oficina está detrás de CGNAT (no recibe conexiones) y el presupuesto es US$0 para 100–200 asesores; el proxy no se publica en internet. Una sola política: `asesores-remotos → proxy` por TCP 8080 | Si Oracle reclama la VM → restaurar la copia semanal en otra VM con el mismo subdominio (~1 h). Alternativas y porqué en [vpn.md](../vpn.md); runbook en [vpn-netbird.md](vpn-netbird.md) |
 
 ---
 
@@ -191,8 +196,8 @@ Decide la zona **antes** de gastar una consulta de score (cada una consume una p
 
 | Capa | Mecanismo |
 |------|-----------|
-| **Red** | Solo LAN (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`); futuros remotos via VPN |
-| **Aplicación** | Token compartido 256-bit (hex 64 chars) + Admin key 256-bit separado |
+| **Red** | LAN (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`) + VPN NetBird (`100.64.0.0/10`): cada remoto solo llega al proxy por TCP 8080, ni a otros asesores ni a la LAN. Ningún puerto abierto en el router (CGNAT) |
+| **Aplicación** | Token compartido 256-bit (hex 64 chars) en la LAN + tokens personales por asesor desde la VPN (solo su SHA-256 en disco; límite y registro) + Admin key 256-bit separado |
 | **Sesión WinForce** | Cookie `PHPSESSID` solo en keyring de PC proxy (`JSWinProxy`/`credentials_cookies`); NUNCA en agentes |
 | **Credenciales Equifax** | Solo en JS del sitio WinForce; proxy NO las maneja |
 | **Activación agentes** | RSA asimétrica por huella HW (`validator_app/activation/`) — independiente del proxy |
@@ -223,8 +228,25 @@ se acepta desde la LAN, aunque la IP esté en los rangos permitidos. La consola
 owner (`JSConnect-Win-Owner.exe`) y `rotate_creds.py` siempre corren en la misma
 PC que el proxy, así que no dependen de acceso remoto a `/admin/*`.
 `/health` es público (solo estado, sin datos).
+
+**Asesores remotos (VPN, desde 2026-12-09)**: además del `proxy_token` compartido, cada
+asesor remoto tiene un **token personal** (`validator_app/proxy/tokens_agentes.py`), que el
+owner crea y revoca en la consola (botón "Asesores remotos..."). Se guardan en
+`tokens_agentes.json` junto a `config.yaml`: solo el SHA-256, con la misma ACL, y gitignored.
+El proxy relee el archivo cuando cambia, sin reiniciar. Reglas:
+- Desde `redes_vpn` (por defecto `100.64.0.0/10`, el rango de NetBird) **solo** vale un token
+  personal activo: el compartido responde 401. Así, un token compartido filtrado no sirve
+  fuera de la oficina.
+- Desde la LAN valen los dos (los agentes de la oficina no cambian nada).
+- Con token personal, `cobertura`, `score` y `direccion` tienen un tope por asesor
+  (`limite_consultas_minuto` / `limite_consultas_dia`; 429 al pasarse), y cada petición se
+  anota en `logs/consultas_remotas.jsonl` (`ts`, `agente`, `nombre`, `ruta`, `estado`; sin DNI,
+  coordenadas ni query string).
+- La oficina está detrás de **CGNAT de Win** (IP WAN privada `10.124.x.x`): no se puede abrir
+  un puerto hacia el proxy. Los remotos llegan por NetBird propio en Oracle Cloud Free (ver
+  [vpn.md](../vpn.md)).
 Por defecto el instalador permite `192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12` y
-`100.64.0.0/10` (Tailscale) para `/api/*` — **el sistema no es de acceso público**.
+`100.64.0.0/10` (VPN NetBird/Tailscale) para `/api/*` — **el sistema no es de acceso público**.
 
 - **Error "IP no permitida: <ip>" (HTTP 403)**: la IP que aparece en el mensaje es la
   que ve el proxy. Si es la de la propia PC del proxy usada como agente
@@ -235,13 +257,18 @@ Por defecto el instalador permite `192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12
   owner, que pide permiso UAC). El servicio carga código y `config.yaml` solo al
   arrancar: sin reiniciar, un arreglo no se aplica (caso real del 2026-09-18: el
   fix de loopback no surtió efecto hasta reiniciar).
-- **Las IP públicas del router de la oficina (p. ej. `162.120.185.241`,
-  `38.253.147.12`, `72.14.201.203`) NO se agregan.** Dentro de la LAN el proxy ve la
+- **Las IP públicas con las que sale la oficina a Internet NO se agregan** (y no se anotan
+  en el repo, que es público). Dentro de la LAN el proxy ve la
   IP privada del agente (192.168.x.x), ya permitida. Esas IP públicas son la salida
   NAT hacia Internet, que solo ven WinForce/Equifax. Agregarlas solo tendría efecto
   con el puerto 8080 expuesto a Internet, que está prohibido.
-- **Agentes remotos por VPN** (futuro): con Tailscale llegan con IP `100.64.0.0/10`,
-  ya permitida: cero cambios. Con otra VPN (WireGuard/OpenVPN propia) o un subnet
-  router, añadir a `allowed_networks` el rango de origen que vea el proxy.
+- **Agentes remotos por VPN NetBird** (2026-12-09): llegan con IP `100.64.0.0/10`, ya
+  permitida en `allowed_networks`, en `redes_vpn` y en la regla de firewall `JSWinProxy API`.
+  En el agente solo cambian la URL (`http://<IP NetBird del proxy>:8080`) y el token (el
+  personal). Montaje paso a paso en [vpn-netbird.md](vpn-netbird.md); resumen para
+  programadores en [escalabilidad-remota.md](escalabilidad-remota.md).
+- **Otra VPN** (por ejemplo el respaldo `wg-easy`, WireGuard/OpenVPN propia) o un subnet
+  router: añadir el rango de origen que vea el proxy a `allowed_networks` **y a `redes_vpn`**;
+  si no, desde ahí se aceptaría el token compartido.
 - Para endurecer la LAN (p. ej. solo `192.168.18.0/24`), reemplazar la lista en
   `config.yaml` y reiniciar el servicio.

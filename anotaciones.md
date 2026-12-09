@@ -36,7 +36,7 @@ Lista de redes CIDR en `validator_app/proxy/config.yaml`. `/api/*` solo responde
   (Tailscale). **Loopback** (127.0.0.1 / ::1) siempre se permite.
 - Error `IP no permitida: <ip>` (HTTP 403): esa `<ip>` es la que ve el proxy. Si es
   legítima, añadir su CIDR y reiniciar el servicio.
-- **No se agregan las IP públicas del router** (p. ej. `162.120.185.241`): en la LAN
+- **No se agregan las IP públicas del router** (ni se anotan en el repo): en la LAN
   el proxy ve la IP privada; la pública es la salida NAT que solo ven
   WinForce/Equifax. Ver "NAT / IP pública" y [`docs/arquitectura.md`](docs/arquitectura.md).
 
@@ -469,8 +469,8 @@ En `server.py`: valida requests antes de llegar a endpoints.
 ## N
 
 ### NAT / IP pública del router
-Los PC de la oficina salen a Internet por una o varias IP públicas del router (aquí
-`162.120.185.241`, `38.253.147.12`, `72.14.201.203`). Son la **salida NAT**: solo las
+Los PC de la oficina salen a Internet por una o varias IP públicas (no se anotan aquí: el
+repo es público; con el CGNAT de Win, además, no son exclusivas de la oficina). Son la **salida NAT**: solo las
 ven servidores externos (WinForce, Equifax, páginas de "cuál es mi IP"). El tráfico
 agente → proxy dentro de la LAN usa IPs privadas (192.168.x.x), que es lo que ve
 `allowed_networks`. Por eso **no se agregan a la whitelist**: solo tendrían efecto con el

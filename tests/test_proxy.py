@@ -7,6 +7,7 @@ con FastAPI TestClient — adelanta parte de la Fase 4).
 
 import asyncio
 import json
+import os
 import re
 import threading
 import time
@@ -19,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from validator_app.core import api as core_api
-from validator_app.proxy import autologin, server
+from validator_app.proxy import autologin, server, tokens_agentes
 from validator_app.proxy.config import ProxyConfig
 
 
@@ -1716,3 +1717,131 @@ def test_confirmacion_de_muerte_espera_un_segundo_en_produccion():
         and any(getattr(t, "id", "") == "SESSION_CONFIRM_DELAY_SECONDS" for t in nodo.targets)
     ]
     assert valores == [1.0]
+
+
+# ==================== Asesores remotos: tokens por asesor (tarea 7i) ====================
+
+_IP_VPN = "100.80.1.7"
+
+
+class _SinAcl:
+    def __call__(self, args, **kwargs):
+        pass
+
+
+@pytest.fixture
+def remotos(monkeypatch, tmp_path):
+    """Proxy con un asesor dado de alta, limite chico y bitacora en tmp."""
+    cfg = ProxyConfig(
+        proxy_token=_TOKEN, admin_key=_ADMIN,
+        allowed_networks=["10.0.0.0/8", "100.64.0.0/10"],
+        limite_consultas_minuto=2, limite_consultas_dia=100,
+    )
+    monkeypatch.setattr(server, "get_config", lambda: cfg)
+    fake = mock.Mock()
+    fake.get_status.return_value = _STATUS
+    fake.validar_cobertura.return_value = _COBERTURA
+    fake.validar_score.return_value = _SCORE
+    monkeypatch.setattr(server, "get_proxy_api", lambda: fake)
+
+    ruta = tmp_path / tokens_agentes.ARCHIVO
+    ana = tokens_agentes.crear(ruta, "Ana", runner=_SinAcl())
+    verificador = tokens_agentes.VerificadorTokens(ruta)
+    limite = tokens_agentes.LimiteConsultas(por_minuto=2, por_dia=100)
+    monkeypatch.setattr(server, "get_verificador_tokens", lambda: verificador)
+    monkeypatch.setattr(server, "get_limite_consultas", lambda: limite)
+    log = tmp_path / "consultas_remotas.jsonl"
+    monkeypatch.setattr(server, "CONSULTAS_REMOTAS_LOG_PATH", log)
+    return types.SimpleNamespace(ruta=ruta, ana=ana, fake=fake, log=log)
+
+
+def _cobertura(ip, token):
+    tc = TestClient(server.app, client=(ip, 1))
+    return tc.post(
+        "/api/cobertura", json={"lat": -12.05, "lon": -77.03},
+        headers={"X-Proxy-Token": token},
+    )
+
+
+def test_vpn_con_token_de_asesor_200(remotos):
+    assert _cobertura(_IP_VPN, remotos.ana["token"]).status_code == 200
+
+
+def test_vpn_con_token_compartido_401(remotos):
+    """Un token compartido filtrado no sirve desde afuera de la oficina."""
+    r = _cobertura(_IP_VPN, _TOKEN)
+    assert r.status_code == 401
+    assert "personal" in r.json()["detail"]
+    remotos.fake.validar_cobertura.assert_not_called()
+
+
+def test_lan_con_token_compartido_sigue_200(remotos):
+    assert _cobertura("10.0.0.5", _TOKEN).status_code == 200
+
+
+def test_lan_con_token_de_asesor_200(remotos):
+    assert _cobertura("10.0.0.5", remotos.ana["token"]).status_code == 200
+
+
+def test_token_de_asesor_desde_ip_no_permitida_403(remotos):
+    assert _cobertura("8.8.8.8", remotos.ana["token"]).status_code == 403
+
+
+def test_token_revocado_401(remotos):
+    tokens_agentes.revocar(remotos.ruta, remotos.ana["id"], runner=_SinAcl())
+    st = remotos.ruta.stat()
+    os.utime(remotos.ruta, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    assert _cobertura(_IP_VPN, remotos.ana["token"]).status_code == 401
+
+
+def test_limite_de_consultas_429(remotos):
+    assert _cobertura(_IP_VPN, remotos.ana["token"]).status_code == 200
+    assert _cobertura(_IP_VPN, remotos.ana["token"]).status_code == 200
+    r = _cobertura(_IP_VPN, remotos.ana["token"])
+    assert r.status_code == 429
+    assert remotos.fake.validar_cobertura.call_count == 2
+
+
+def test_limite_no_aplica_al_token_compartido(remotos):
+    for _ in range(4):
+        assert _cobertura("10.0.0.5", _TOKEN).status_code == 200
+
+
+def test_limite_no_cuenta_capas_ni_version(remotos, monkeypatch):
+    monkeypatch.setattr(server, "get_version_cache", lambda: mock.Mock(obtener=lambda: {}))
+    tc = TestClient(server.app, client=(_IP_VPN, 1))
+    for _ in range(4):
+        r = tc.get("/api/version", headers={"X-Proxy-Token": remotos.ana["token"]})
+        assert r.status_code == 200
+    assert _cobertura(_IP_VPN, remotos.ana["token"]).status_code == 200
+
+
+def test_bitacora_de_consultas_remotas_sin_datos_personales(remotos):
+    tc = TestClient(server.app, client=(_IP_VPN, 1))
+    r = tc.post(
+        "/api/score",
+        json={"tipo_doc": "DNI", "num_doc": "75020496", "lat": -12.05, "lon": -77.03},
+        headers={"X-Proxy-Token": remotos.ana["token"]},
+    )
+    assert r.status_code == 200
+    lineas = remotos.log.read_text(encoding="utf-8").splitlines()
+    assert len(lineas) == 1
+    registro = json.loads(lineas[0])
+    assert registro["agente"] == remotos.ana["id"]
+    assert registro["nombre"] == "Ana"
+    assert registro["ruta"] == "/api/score"
+    assert registro["estado"] == r.status_code
+    assert "75020496" not in lineas[0]
+    assert "-12.05" not in lineas[0]
+
+
+def test_bitacora_no_registra_token_compartido(remotos):
+    assert _cobertura("10.0.0.5", _TOKEN).status_code == 200
+    assert not remotos.log.exists()
+
+
+def test_config_defaults_remotos():
+    cfg = ProxyConfig(proxy_token=_TOKEN, admin_key=_ADMIN)
+    assert cfg.redes_vpn == ["100.64.0.0/10"]
+    assert cfg.limite_consultas_minuto > 0
+    assert cfg.limite_consultas_dia > cfg.limite_consultas_minuto

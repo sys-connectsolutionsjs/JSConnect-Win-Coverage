@@ -836,3 +836,104 @@ def test_subcomando_preparar_extension_sin_plantilla_devuelve_error(tmp_path, mo
     salida = tmp_path / "salida.json"
     owner_app._correr_subcomando_preparar_extension(str(salida))
     assert "error" in json.loads(salida.read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------------
+# Asesores remotos: tokens personales (tarea 7i)
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def asesores_en_tmp(monkeypatch, tmp_path):
+    """tokens_agentes.json en tmp y sin icacls real (dejaria el archivo sin permisos)."""
+    from validator_app.proxy import secretos as secretos_mod
+    from validator_app.proxy import tokens_agentes
+
+    monkeypatch.setattr(secretos_mod, "ruta_instalacion", lambda: tmp_path)
+    monkeypatch.setattr(tokens_agentes, "_aplicar_acl", lambda ruta, runner=None: None)
+    return tmp_path
+
+
+def _correr_main(monkeypatch, *args):
+    import sys
+
+    def sin_ventana():
+        raise AssertionError("main() abrio la consola en vez de correr el subcomando")
+
+    monkeypatch.setattr(owner_app, "OwnerApp", sin_ventana)
+    monkeypatch.setattr(sys, "argv", ["owner_app.exe", "--asesores", *args])
+    return owner_app.main()
+
+
+def test_main_asesores_crear_listar_revocar(monkeypatch, asesores_en_tmp):
+    salida = asesores_en_tmp / "out.json"
+
+    assert _correr_main(monkeypatch, "crear", "Ana Perez", str(salida)) == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    assert len(datos["nuevo"]["token"]) == 64
+    assert datos["agentes"][0]["nombre"] == "Ana Perez"
+    id_ana = datos["nuevo"]["id"]
+
+    assert _correr_main(monkeypatch, "listar", "-", str(salida)) == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    assert [a["id"] for a in datos["agentes"]] == [id_ana]
+    assert "token" not in json.dumps(datos["agentes"])
+
+    assert _correr_main(monkeypatch, "revocar", id_ana, str(salida)) == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    assert datos["agentes"][0]["activo"] is False
+
+
+def test_main_asesores_error_legible(monkeypatch, asesores_en_tmp):
+    salida = asesores_en_tmp / "out.json"
+    assert _correr_main(monkeypatch, "revocar", "ag-00000000", str(salida)) == 0
+    assert "error" in json.loads(salida.read_text(encoding="utf-8"))
+
+
+def test_main_asesores_accion_invalida(monkeypatch, capsys):
+    assert _correr_main(monkeypatch, "borrar-todo", "x", "out.json") == 1
+    assert "error" in json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("nombre", ["Ana'; Remove-Item C:\\", "", "x" * 41])
+def test_crear_asesor_elevado_valida_el_nombre_antes_del_uac(nombre):
+    """El nombre viaja en el -ArgumentList de PowerShell: se valida antes de lanzar nada."""
+    llamadas = []
+    with pytest.raises(ValueError):
+        owner_app.crear_asesor_elevado(nombre, runner=lambda *a, **k: llamadas.append(a))
+    assert llamadas == []
+
+
+def test_revocar_asesor_elevado_valida_el_id_antes_del_uac():
+    llamadas = []
+    with pytest.raises(ValueError):
+        owner_app.revocar_asesor_elevado("ag-1' ; x", runner=lambda *a, **k: llamadas.append(a))
+    assert llamadas == []
+
+
+def test_crear_asesor_elevado_usa_su_flag_y_devuelve_datos():
+    capturado = {}
+
+    def runner(args, **kwargs):
+        script = args[-1]
+        capturado["script"] = script
+        with open(_extraer_ruta_salida(script), "w", encoding="utf-8") as f:
+            json.dump({"nuevo": {"id": "ag-1", "nombre": "Ana", "token": "t"}, "agentes": []}, f)
+        return _ResultadoElevado(0)
+
+    datos = owner_app.crear_asesor_elevado("Ana", runner=runner)
+    assert datos["nuevo"]["token"] == "t"
+    assert "'--asesores','crear','Ana'" in capturado["script"]
+
+
+def test_filas_asesores_activos_primero_y_sin_hora():
+    agentes = [
+        {"id": "ag-1", "nombre": "Beto", "activo": False, "creado": "2026-12-01T10:00:00",
+         "revocado": "2026-12-05T09:00:00"},
+        {"id": "ag-2", "nombre": "Ana", "activo": True, "creado": "2026-12-09T08:30:00",
+         "revocado": None},
+    ]
+    assert owner_app.filas_asesores(agentes) == [
+        ("ag-2", ("Ana", "Activo", "2026-12-09")),
+        ("ag-1", ("Beto", "Revocado 2026-12-05", "2026-12-01")),
+    ]

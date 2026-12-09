@@ -88,6 +88,16 @@ keyring.set_password('JSWinClient', 'proxy_token', '$proxyToken')
 "
 ```
 
+### Opción C: Asesores remotos (VPN NetBird)
+Igual que la opción A, pero con dos diferencias:
+- **URL**: la IP NetBird de la PC del proxy, `http://100.x.y.z:8080` (la muestra el panel de
+  NetBird), no la IP de la LAN.
+- **Token**: el **token personal** del asesor, que el owner crea en la consola owner (botón
+  "Asesores remotos..."). El token de arriba (el compartido) **no funciona desde la VPN**: el
+  proxy responde 401.
+
+Antes, la PC del asesor tiene que estar en la VPN. Ver "Agentes Remotos (VPN NetBird)" al final.
+
 ---
 
 ## Firewall (Windows Defender - PC Proxy)
@@ -99,7 +109,8 @@ New-NetFirewallRule -DisplayName "JSWinProxy API" -Direction Inbound -LocalPort 
 
 `-Profile Any` porque Windows 11 suele clasificar la red de la oficina como
 **Pública** (con `Domain,Private` los agentes daban timeout); `-RemoteAddress`
-limita el acceso a IP de LAN y Tailscale (los mismos rangos que `allowed_networks`).
+limita el acceso a IP de LAN y de la VPN NetBird, `100.64.0.0/10` (los mismos rangos que
+`allowed_networks`).
 Ver `actualizacion-windows-11/`.
 
 ---
@@ -226,6 +237,8 @@ validator_app/proxy/
 ├── config.yaml.example      # Plantilla (en repo)
 ├── proxy_token.txt          # GITIGNORED - token legible para owner
 ├── admin_key.txt            # GITIGNORED - admin key legible
+├── tokens_agentes.json      # GITIGNORED - tokens personales de los remotos (solo SHA-256)
+├── tokens_agentes.py        # Crear/revocar tokens por asesor, límite de consultas
 ├── winsw.exe                # Descargado auto (no en repo)
 ├── winsw.xml                # Generado auto
 ├── install_service.bat      # Instalador (en repo)
@@ -255,6 +268,10 @@ validator_app/proxy/
 | `curl /health` → Connection refused | `sc start JSWinProxy` + firewall rule |
 | Agentes: "401 Unauthorized" | Token distinto en agente vs `config.yaml` |
 | Agentes: "403 Forbidden" | IP no en `allowed_networks` (verifica LAN/VPN) |
+| Remoto: 401 "Desde fuera de la oficina se necesita tu token personal de asesor" | Está usando el token compartido: poner en ⚙ su token personal (consola owner → "Asesores remotos...") |
+| Remoto: 401 con su token personal | Token revocado o mal copiado: crear uno nuevo en la consola owner |
+| Remoto: 429 "Demasiadas consultas seguidas" | Pasó el tope por asesor (`limite_consultas_minuto` / `limite_consultas_dia` en `config.yaml`) |
+| Remoto: "Probar conexión" da timeout | En su PC, `netbird status -d` (¿`Connected`?); en el panel de NetBird, que su equipo esté en `asesores-remotos` y no en `pendientes`. Ver [`docs/vpn-netbird.md`](docs/vpn-netbird.md), paso 8 |
 | WinForce: sesión muerta / `session_dead_since` en `/admin/status` | Con credencial guardada el autologin la renueva solo (ver `autologin` en `/health`). Si no: badge rojo en la extensión → 1 clic. Fallback: icono del Escritorio o `rotate_creds --manual` |
 | `/health` → `autologin.motivo: "credencial_invalida"` | Microsoft rechazó la contraseña: `rotate_creds --guardar-login` (Administrador) con la nueva |
 | `/health` → `autologin.motivo: "pausado"` | La sesión murió 2 veces a minutos de entrar: alguien más usa la cuenta. Se reanuda solo tras el intervalo fijo del frenado (5 min en el recomendado); ver `logs/sesion_eventos.jsonl` |
@@ -267,12 +284,28 @@ validator_app/proxy/
 
 ---
 
-## Escalabilidad Futura (Agentes Remotos)
+## Agentes Remotos (VPN NetBird)
 
-Cuando haya vendedores en campo / home office:
+Decidido el 2026-12-09: los asesores que trabajan desde casa llegan al proxy por una **VPN
+NetBird propia**, con su central en una VM gratuita de Oracle Cloud y un subdominio de DuckDNS
+(US$0). La oficina está detrás del CGNAT de Win, así que **no se abre ningún puerto del router**:
+la PC del proxy y los asesores se conectan de salida a la central.
 
-1. Instalar **Tailscale** en PC proxy + laptops (1-click, gratis ≤100 devices)
-2. Agentes usan IP Tailscale del proxy (`100.64.x.y:8080`) + **mismo token**
-3. Cero cambios de código, misma arquitectura
+1. **Central** (una vez): VM de Oracle, NetBird, panel con una sola política
+   `asesores-remotos → proxy` por TCP 8080 y copias semanales.
+2. **PC del proxy**: NetBird como servicio de Windows (arranca sin iniciar sesión). Anotar su IP
+   NetBird (`100.x.y.z`). `allowed_networks`, `redes_vpn` y la regla de firewall `JSWinProxy API`
+   ya admiten `100.64.0.0/10`: no hay que tocar el proxy.
+3. **Alta de un asesor**: instala NetBird y ejecuta el `.bat` con la setup key; el owner pasa su
+   equipo de `pendientes` a `asesores-remotos` y le crea su **token personal** en la consola owner;
+   el asesor configura la app como en la "Opción C" de arriba.
+4. **Baja**: borrar su equipo en el panel de NetBird y revocar su token en la consola owner.
 
-Ver [`docs/escalabilidad-remota.md`](docs/escalabilidad-remota.md) y [`Escalabilidad.md`](Escalabilidad.md) para guía completa.
+Desde la VPN el proxy **solo acepta tokens personales**: un token compartido filtrado no sirve
+fuera de la oficina. Cada token personal tiene tope de consultas por minuto y por día (429 al
+pasarse), y cada consulta remota queda en `logs/consultas_remotas.jsonl` (sin DNI ni coordenadas).
+
+- Paso a paso para el owner: [`docs/vpn-netbird.md`](docs/vpn-netbird.md).
+- Por qué NetBird y no Tailscale, Headscale o Cloudflare Tunnel: [`vpn.md`](vpn.md).
+- Resumen técnico y crecimiento a futuro: [`docs/escalabilidad-remota.md`](docs/escalabilidad-remota.md)
+  y [`Escalabilidad.md`](Escalabilidad.md).

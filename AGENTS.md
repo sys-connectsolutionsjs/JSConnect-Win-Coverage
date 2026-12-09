@@ -217,6 +217,8 @@ está en `.gitignore`):
      cambiar credenciales (incluye Geofinder y cómo investigar una muerte de sesión).
    - [docs/escalabilidad-remota.md](docs/escalabilidad-remota.md): extender la arquitectura a agentes
      fuera de la LAN.
+   - [docs/vpn-netbird.md](docs/vpn-netbird.md): runbook (2026-12-09) para montar NetBird propio en Oracle
+     Cloud Free, dar de alta y de baja a un asesor remoto (token personal desde la consola owner) y las copias.
 10. **[HistorialResumenes.md](HistorialResumenes.md)**: índice cronológico condensado de resúmenes pasados (lo
    más nuevo arriba), con un enlace a cada snapshot. Ver ahí si se necesita ubicar rápido en qué
    sesión pasó algo.
@@ -324,10 +326,17 @@ ResumenDelDia.md -> `resumenes/`) hay que ajustar las rutas relativas; en
     y, si no cabe, compactar o hacer desplazable.
 7h. **Tarjetas del resultado** (NUEVA 2026-11-03, en `v2026.11.03`): recoger la opinión de los asesores
     sobre las tarjetas y los textos; ajustar frases en `gui/zonas.py` (tests en `tests/test_capas_gui.py`).
-7i. **VPN para los asesores remotos** (NUEVA 2026-11-06): elegir entre las opciones de [`vpn.md`](vpn.md)
-    (preferencia del owner: NetBird propio en Oracle Cloud Always Free). Antes de abrir a los remotos,
-    **tokens del proxy por asesor y revocables**, límite de consultas y registro (plan TDD propio). Reemplaza
-    al Tailscale de 7d para lo "online".
+7i. **VPN para los asesores remotos** (NUEVA 2026-11-06). **2026-12-09**:
+    - verificado en el router (Huawei EG8145X6-10 de Win) que la oficina está detrás de **CGNAT** (IP WAN
+      `10.124.x.x`): WireGuard en el router o con reenvío de puertos no es posible;
+    - **elegido NetBird propio en Oracle Cloud Always Free** + DuckDNS (US$0);
+    - **tokens por asesor HECHOS** (`proxy/tokens_agentes.py`, consola owner → "Asesores remotos...", límite
+      y `logs/consultas_remotas.jsonl`; 795 tests), **sin commit ni Release** todavía.
+    - Runbook escrito en [`docs/vpn-netbird.md`](docs/vpn-netbird.md) y la decisión, en [`vpn.md`](vpn.md).
+    - **Falta**: montar la VM y el panel siguiendo el runbook ([`PlanesAprobados.md`](PlanesAprobados.md)
+      → "Asesores remotos por NetBird propio"), un Release que actualice el proxy y el agente (mensajes 429/401),
+      y el piloto con 2 asesores.
+    - Reemplaza al Tailscale de 7d para lo "online".
 7e. **Cobertura observada** (TDD): el proxy registra cada `validar_cobertura` real (SQLite,
     gitignored), marca discrepancias con la capa local y las sirve como capa en `/api/capas`;
     sondeos extra acotados, apagados por defecto; exportar a KML desde la consola owner. Fraude /
@@ -385,7 +394,7 @@ ResumenDelDia.md -> `resumenes/`) hay que ajustar las rutas relativas; en
 - **Sin probar**: la actualización obligatoria con un `.exe` real; ninguna de las 5 páginas del prototipo se ha abierto en
   un navegador (layout, contraste, transiciones de vista, `<details>` animado, copiado, diálogos).
 - **Siguiente paso**:
-  1. Subir la rama: `git push -u origin worktree-prototipo-web` (y `main`, que tiene `444972f` sin subir).
+  1. (Hecho 2026-12-09: la rama y `main` ya están en origin.)
   2. Actualizar el proxy (`/api/version`) y probar la actualización al abrir con un `.exe` real (tarea 12).
   3. Retomar el prototipo (tarea 13): crear los 3 archivos de la galería, dejar los tests y `ruff` en verde, revisar las
      5 variantes en un Chromium real con Playwright y elegir una (o una mezcla) con el owner.

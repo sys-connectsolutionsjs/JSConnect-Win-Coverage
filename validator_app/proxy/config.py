@@ -92,6 +92,13 @@ class ProxyConfig(BaseSettings):
         "100.64.0.0/10",
     ]
 
+    # Asesores remotos (VPN NetBird/WireGuard, tarea 7i): desde estas redes solo vale un token
+    # personal de asesor (tokens_agentes.json), nunca el proxy_token compartido de la oficina.
+    # El limite cuenta solo las consultas que llegan a WinForce/Equifax, por asesor.
+    redes_vpn: list[str] = ["100.64.0.0/10"]
+    limite_consultas_minuto: int = 30
+    limite_consultas_dia: int = 1500
+
     # Base URL WinForce
     winforce_base_url: str = "https://appwinforce.win.pe"
     winforce_controllers: str = "https://appwinforce.win.pe/controllers"
@@ -136,7 +143,7 @@ class ProxyConfig(BaseSettings):
             )
         return {k: v for k, v in datos.items() if v is not None}
 
-    @field_validator("allowed_networks", mode="before")
+    @field_validator("allowed_networks", "redes_vpn", mode="before")
     @classmethod
     def _parse_networks(cls, v):
         if isinstance(v, str):

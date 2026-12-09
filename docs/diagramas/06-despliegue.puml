@@ -42,7 +42,7 @@ cloud "WinForce\nappwinforce.win.pe" as winforce
 cloud "Equifax\nAPI crediticia" as equifax
 cloud "GitHub Releases" as github
 
-agent_exe --> api : LAN o Tailscale VPN\nHTTP :8080 + X-Proxy-Token
+agent_exe --> api : LAN o VPN NetBird\nHTTP :8080 + X-Proxy-Token
 browser --> owner_exe : sesión remota (RDP)
 api --> winforce : HTTPS + PHPSESSID
 winforce --> equifax : HTTPS interno

@@ -719,6 +719,33 @@ pantallas con transiciones animadas (bento grid y otras distribuciones) antes de
   Mapa, configuración, activación y actualizador (siguen en la app Tk).
 - El detalle de lo que queda, en orden, está en `ResumenDelDia.md` y en la tarea 13 de `AGENTS.md`.
 
+## Plan aprobado — Asesores remotos por NetBird propio + tokens por asesor (2026-12-09)
+
+**Hallazgo (verificado en el router con Chrome)**: el router de la oficina (Huawei EG8145X6-10 de Win) tiene IP
+WAN privada `10.124.x.x` (CGNAT) y no hay IPv6 pública. Por eso WireGuard en el router, o con reenvío de puertos,
+**no es posible**. Pasar la app a web o PWA tampoco lo resuelve: el navegador también tendría que llegar al proxy.
+**Decisión del owner**: NetBird propio (WireGuard con panel web oficial) en Oracle Cloud Always Free + DuckDNS,
+US$0, para que lo pueda administrar quien lo reemplace. Detalle de riesgos en [`vpn.md`](vpn.md).
+
+- **Fase B — tokens por asesor (código, TDD): HECHA 2026-12-09, sin commit todavía.**
+  - `proxy/tokens_agentes.py`: alta y baja, solo el SHA-256, ACL, relectura por mtime y límite por asesor.
+  - `server.verify_proxy_token`: desde `redes_vpn` solo vale el token personal; registro en
+    `logs/consultas_remotas.jsonl`.
+  - Cliente: 429 → `ProxyLimiteError`, y el 401 muestra el motivo.
+  - Consola owner: "Asesores remotos..." en el pie, con UAC por operación.
+  - **Cambio sobre el plan**: no hay endpoints `/admin/agentes`. La consola escribe el archivo con UAC, como hace
+    con `config.yaml`, así que no se agrega superficie HTTP.
+- **Fase A — infraestructura (manual, EN COLA)**:
+  - VM de Oracle (Pay As You Go + alerta de US$1), puertos 80/443 TCP y 3478 UDP en la VCN **y** en `iptables`,
+    DuckDNS, `getting-started.sh`;
+  - panel: sin política "Default", solo `asesores-remotos → proxy` por TCP 8080, aprobación de equipos;
+  - NetBird como servicio en la PC del proxy;
+  - copias semanales;
+  - piloto con 2 asesores.
+  - Se sigue el runbook [`docs/vpn-netbird.md`](docs/vpn-netbird.md).
+- **Fase C — documentación: HECHA 2026-12-09** (arquitectura, README, `config.yaml.example`, decisión en
+  [`vpn.md`](vpn.md) y runbook).
+
 ## Notas de seguridad
 - Las capas del mapa (`datos_capas/`, `validator_app/data/*.json.gz`) y la URL `capas_kml_url` NO van al repo (público).
 - Credenciales de Win rotan cada 1-2 meses; nunca hardcodear; en proxy solo viven en keyring PC proxy.

@@ -27,3 +27,15 @@ def test_capas_de_terceros_estan_ignoradas_por_git():
             ["git", "check-ignore", "-q", ruta], cwd=RAIZ, capture_output=True, check=False
         )
         assert r.returncode == 0, f"{ruta} NO esta en .gitignore (el repo es publico)"
+
+
+def test_tokens_de_asesores_y_su_bitacora_estan_ignorados_por_git():
+    for ruta in (
+        "validator_app/proxy/tokens_agentes.json",
+        "validator_app/proxy/tokens_agentes.tmp",
+        "logs/consultas_remotas.jsonl",
+    ):
+        r = subprocess.run(
+            ["git", "check-ignore", "-q", ruta], cwd=RAIZ, capture_output=True, check=False
+        )
+        assert r.returncode == 0, f"{ruta} NO esta en .gitignore (el repo es publico)"

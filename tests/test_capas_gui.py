@@ -283,6 +283,18 @@ def test_linea_estado_resume_los_errores_en_una_linea():
     )
 
 
+def test_linea_estado_limite_y_token_de_asesor_no_culpan_a_winforce():
+    """Asesores remotos (tarea 7i): un 429 o un token rechazado no son fallas de WinForce."""
+    from validator_app.proxy.client import ProxyAuthError, ProxyLimiteError
+
+    limite = ProxyLimiteError("x")
+    token = ProxyAuthError("x")
+    assert zonas.linea_estado(limite, limite) == (
+        "Demasiadas consultas seguidas · espera un minuto"
+    )
+    assert zonas.linea_estado(token, token) == "El proxy rechazó tu token · revísalo en ⚙"
+
+
 def test_detalle_para_copiar_trae_el_error_exacto_sin_recortar():
     largo = "Respuesta inesperada del servidor " + "x" * 300
     d = _d(geo.SIN_CONFIRMAR, 401, distancia=0, capas=("COBERTURA", "PREFERENTE 2"),

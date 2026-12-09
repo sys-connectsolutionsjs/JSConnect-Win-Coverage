@@ -76,3 +76,30 @@ def test_health_check_parsea_session_alive():
 
     assert health.logged_in is True
     assert health.session_alive is False
+
+
+def test_429_lanza_limite_sin_reintentar_con_mensaje_del_proxy():
+    """Asesores remotos (tarea 7i): el tope por asesor es terminal y se muestra tal cual."""
+    body = {"detail": "Demasiadas consultas seguidas. Espera un minuto e intenta de nuevo."}
+    c, vistas = _client_con_respuestas([httpx.Response(429, json=body)])
+    with pytest.raises(pc.ProxyLimiteError) as exc:
+        c.validar_cobertura(-12.05, -77.03)
+    assert "Espera un minuto" in str(exc.value)
+    assert len(vistas) == 1
+    assert issubclass(pc.ProxyLimiteError, pc.ProxyError)
+
+
+def test_401_muestra_el_motivo_del_proxy():
+    """Desde la VPN el proxy explica que hace falta el token personal."""
+    body = {"detail": "Desde fuera de la oficina se necesita tu token personal de asesor"}
+    c, vistas = _client_con_respuestas([httpx.Response(401, json=body)])
+    with pytest.raises(pc.ProxyAuthError) as exc:
+        c.validar_cobertura(-12.05, -77.03)
+    assert "token personal" in str(exc.value)
+    assert len(vistas) == 1
+
+
+def test_401_sin_detalle_usa_el_mensaje_de_siempre():
+    c, _ = _client_con_respuestas([httpx.Response(401, text="x")])
+    with pytest.raises(pc.ProxyAuthError, match="Token de proxy invalido"):
+        c.validar_cobertura(-12.05, -77.03)

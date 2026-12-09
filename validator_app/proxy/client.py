@@ -51,6 +51,17 @@ class ProxySesionCaducadaError(ProxyError):
     pass
 
 
+class ProxyLimiteError(ProxyError):
+    """El proxy respondio 429: el asesor paso su tope de consultas. Terminal."""
+    pass
+
+
+def _detalle(resp: httpx.Response) -> str:
+    with contextlib.suppress(Exception):
+        return str(resp.json().get("detail") or "")
+    return ""
+
+
 @dataclass
 class CoberturaResult:
     hay_cobertura: bool
@@ -150,7 +161,11 @@ class ProxyClient:
                 url = f"{self.base_url}{path}"
                 resp = self.client.request(method, url, headers=self._headers(), **kwargs)
                 if resp.status_code == 401:
-                    raise ProxyAuthError("Token de proxy invalido o expirado")
+                    raise ProxyAuthError(_detalle(resp) or "Token de proxy invalido o expirado")
+                if resp.status_code == 429:
+                    raise ProxyLimiteError(
+                        _detalle(resp) or "Demasiadas consultas seguidas. Espera un minuto."
+                    )
                 if resp.status_code == 403:
                     raise ProxyAuthError(
                         "IP no permitida en el proxy (verifica allowed_networks)"

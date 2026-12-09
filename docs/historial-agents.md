@@ -568,7 +568,7 @@ las 3 etapas del rediseño visual.** 219 tests, ruff limpio.
   acceso directo; la extensión forzada por política no se aplica en PC no
   gestionada; el servicio necesita reinicio tras cambiar código o `config.yaml`.
 - **Decisión de whitelist** (no volver a preguntar): las IP públicas del router
-  (`162.120.185.241`, `38.253.147.12`, `72.14.201.203`) NO se agregan a
+  (direcciones retiradas del repo el 2026-12-09, que es público) NO se agregan a
   `allowed_networks`; en LAN el proxy ve IPs privadas. Con VPN Tailscale
   (`100.64.0.0/10`) ya está cubierto; otra VPN → añadir su rango.
 - **Abierto**: `/health` mostró `session_alive: false` y el log "sesión MUERTA" a las

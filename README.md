@@ -27,7 +27,7 @@ En lugar de scrapear HTML, replica directamente las llamadas HTTP (JSON) a la AP
 - **Proxy Local (Opción B)**: Decidida tras detectar que WinForce inicia sesión con el SSO de Microsoft (Entra ID) en el navegador, lo que hace inviable un login por máquina.
 - ~25 agentes LAN (41 previstos) → 1 proxy → 1-2 sesiones WinForce desde una sola IP → sin riesgo de bloqueo.
 - Sesión WinForce (cookie `PHPSESSID`) **solo en la PC del proxy** (Windows Keyring). **Autologin desatendido** (desde 2026-10-28): con la credencial de la cuenta dedicada guardada una vez (consola owner → **Autologin de WinForce → Configurar...**, o la pregunta del final de `install_service.bat`; para técnicos `python -m validator_app.proxy.rotate_creds --guardar-login` en consola de Administrador; queda en el keyring del servicio, nunca en `config.yaml`), el proxy vuelve a entrar solo cuando la sesión muere (Chromium dentro del servicio, la ventana no se ve), con un freno anti-bucle que pausa y avisa si otra persona está usando la cuenta. Renovar a mano sigue disponible: extensión de Chrome (1 clic) o **doble clic en el icono "Renovar sesion WinForce" del Escritorio**. No hay login directo por HTTP (el SSO de Microsoft se completa en un navegador). Detalle: [`docs/rotacion-credenciales.md`](docs/rotacion-credenciales.md).
-- Escalable a agentes remotos vía **Tailscale VPN** (mismo token, misma arquitectura, cero cambios de código).
+- Agentes remotos: la oficina está detrás de CGNAT, así que entran por una VPN **NetBird propia** (WireGuard) en Oracle Cloud Free, cada uno con su **token personal** revocable (ver [vpn.md](vpn.md)).
 
 ### Características
 - Consulta directa a la API interna (rápido y ligero).
@@ -98,6 +98,12 @@ configurar por error `localhost` en un agente que corre en otra PC, que falla
 con `WinError 10061` (conexión rechazada) porque ahí `localhost` apunta al
 propio agente, no al proxy.
 
+**Asesores remotos...** (pie de la consola) crea y revoca el **token personal** de cada
+asesor que entra por la VPN. El token se muestra una sola vez, para copiarlo al asesor, y
+el asesor lo pone en ⚙ → Configurar Proxy. Desde la VPN el `proxy_token` compartido no
+sirve. Cada token tiene un tope de consultas y queda registrado en
+`logs/consultas_remotas.jsonl`, sin DNI.
+
 ```powershell
 python generator/owner_app.py
 powershell -ExecutionPolicy Bypass -File build-owner.ps1
@@ -165,7 +171,7 @@ Ver [`docs/proxy-deploy.md`](docs/proxy-deploy.md) para detalles completos, fire
 - En **Windows 11 con Smart App Control activo**, los `.exe` sin firma se **bloquean** (sin opción de "ejecutar de todas formas"). Alternativas: correr desde el código (`pythonw main.py`) o firmar el ejecutable. Detalle en [`actualizacion-windows-11/pendientes.md`](actualizacion-windows-11/pendientes.md).
 - En Windows 11 las redes nuevas suelen quedar como **Públicas**: el instalador crea la regla de firewall para todos los perfiles, limitada a IP de LAN/Tailscale.
 - Repositorio público sin licencia: todos los derechos reservados (ver Licencia).
-- **NUNCA en repo**: `config.yaml`, `proxy_token.txt`, `admin_key.txt`, `generator/private_key.pem`, `tools/captura.json`, `tools/js/`, credenciales reales, `datos_capas/`, `validator_app/data/*.json.gz` y la URL del mapa de reglas de venta (`capas_kml_url`, solo en `config.yaml`).
+- **NUNCA en repo**: `config.yaml`, `proxy_token.txt`, `admin_key.txt`, `tokens_agentes.json`, `generator/private_key.pem`, `tools/captura.json`, `tools/js/`, credenciales reales, `datos_capas/`, `validator_app/data/*.json.gz` y la URL del mapa de reglas de venta (`capas_kml_url`, solo en `config.yaml`).
 
 ### Licencia
 Todos los derechos reservados. Este repositorio no incluye licencia de uso, modificación ni distribución.
@@ -207,7 +213,7 @@ Instead of scraping HTML, it directly replicates the HTTP (JSON) calls to the pr
 - **Local Proxy (Option B)**: Decided after discovering WinForce signs in through Microsoft SSO (Entra ID) in the browser, making a login per machine unfeasible.
 - 20 LAN agents → 1 proxy → 1-2 WinForce sessions from single IP → no blocking risk.
 - WinForce session (`PHPSESSID` cookie) **only on proxy PC** (Windows Keyring). **Unattended autologin** (since 2026-10-28): once the dedicated account's credential is saved (owner console → **Autologin de WinForce → Configurar...**, or the question at the end of `install_service.bat`; for technicians `python -m validator_app.proxy.rotate_creds --guardar-login` in an Administrator console; it lives in the service keyring, never in `config.yaml`), the proxy logs back in by itself when the session dies (Chromium inside the service, its window is not visible), with an anti-loop brake that pauses and alerts if someone else is using the account. Manual renewal is still available: Chrome extension (1 click) or **double-click the "Renovar sesion WinForce" desktop icon**. There is no direct HTTP login (Microsoft SSO completes in a browser). Details: [`docs/rotacion-credenciales.md`](docs/rotacion-credenciales.md).
-- Scalable to remote agents via **Tailscale VPN** (same token, same architecture, zero code changes).
+- Remote agents: the office is behind CGNAT, so they connect through a self-hosted **NetBird** VPN (WireGuard) on Oracle Cloud Free, each with a revocable **personal token** (see [vpn.md](vpn.md)).
 
 ### Features
 - Direct internal API calls (fast and lightweight).
@@ -279,6 +285,11 @@ los agentes"** (`http://<detected-ip>:<port>`) — avoids accidentally setting
 `WinError 10061` (connection refused) because `localhost` there points at the
 agent itself, not at the proxy.
 
+**Asesores remotos...** (console footer) creates and revokes the **personal token** of each
+agent connecting through the VPN. The token is shown once, to copy it to the agent, who
+enters it in ⚙ → Configurar Proxy. From the VPN the shared `proxy_token` is rejected. Each
+token is rate-limited and logged in `logs/consultas_remotas.jsonl`, with no ID numbers.
+
 ```powershell
 python generator/owner_app.py
 powershell -ExecutionPolicy Bypass -File build-owner.ps1
@@ -346,7 +357,7 @@ See [`docs/proxy-deploy.md`](docs/proxy-deploy.md) for full details, firewall, c
 - On **Windows 11 with Smart App Control on**, unsigned `.exe` files are **blocked** (no "run anyway"). Options: run from source (`pythonw main.py`) or sign the executable. See [`actualizacion-windows-11/pendientes.md`](actualizacion-windows-11/pendientes.md).
 - On Windows 11 new networks are usually **Public**: the installer creates the firewall rule for all profiles, restricted to LAN/Tailscale IPs.
 - Public repository with no license: all rights reserved (see License).
-- **NEVER in repo**: `config.yaml`, `proxy_token.txt`, `admin_key.txt`, `generator/private_key.pem`, `tools/captura.json`, `tools/js/`, real credentials, `datos_capas/`, `validator_app/data/*.json.gz` and the sales-rules map URL (`capas_kml_url`, only in `config.yaml`).
+- **NEVER in repo**: `config.yaml`, `proxy_token.txt`, `admin_key.txt`, `tokens_agentes.json`, `generator/private_key.pem`, `tools/captura.json`, `tools/js/`, real credentials, `datos_capas/`, `validator_app/data/*.json.gz` and the sales-rules map URL (`capas_kml_url`, only in `config.yaml`).
 
 ### License
 All rights reserved. This repository carries no license to use, modify or distribute its contents.

@@ -5,7 +5,11 @@ Score) con frases cortas; lo tecnico va a `detalle_para_copiar()`. Cada tarjeta
 es (titulo, nota, estilo ttkbootstrap)."""
 
 from validator_app.core import geo
-from validator_app.proxy.client import ProxySesionCaducadaError
+from validator_app.proxy.client import (
+    ProxyAuthError,
+    ProxyLimiteError,
+    ProxySesionCaducadaError,
+)
 
 SIN_DATO = "—"
 
@@ -95,14 +99,19 @@ def tarjeta_score(
 
 def linea_estado(cobertura_exc: Exception | None, score_exc: Exception | None) -> str:
     """Una sola linea con lo que fallo y que hacer; el error exacto va al detalle."""
-    partes = []
-    if isinstance(cobertura_exc, ProxySesionCaducadaError) or isinstance(
-        score_exc, ProxySesionCaducadaError
-    ):
-        partes.append("Sesión del proxy caducada · reintenta en 2-3 min")
-    if cobertura_exc is not None and not isinstance(cobertura_exc, ProxySesionCaducadaError):
+    avisos_del_proxy = (
+        (ProxySesionCaducadaError, "Sesión del proxy caducada · reintenta en 2-3 min"),
+        (ProxyLimiteError, "Demasiadas consultas seguidas · espera un minuto"),
+        (ProxyAuthError, "El proxy rechazó tu token · revísalo en ⚙"),
+    )
+    tipos_del_proxy = tuple(tipo for tipo, _ in avisos_del_proxy)
+    partes = [
+        aviso for tipo, aviso in avisos_del_proxy
+        if isinstance(cobertura_exc, tipo) or isinstance(score_exc, tipo)
+    ]
+    if cobertura_exc is not None and not isinstance(cobertura_exc, tipos_del_proxy):
         partes.append("WinForce no respondió · reintenta")
-    if score_exc is not None and not isinstance(score_exc, ProxySesionCaducadaError):
+    if score_exc is not None and not isinstance(score_exc, tipos_del_proxy):
         partes.append("No se pudo obtener el score · reintenta")
     return "\n".join(partes)
 

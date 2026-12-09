@@ -73,6 +73,15 @@ allowed_networks:
   - "172.16.0.0/12"
   - "100.64.0.0/10"
 
+# Asesores remotos por VPN (NetBird/WireGuard): desde estas redes solo vale el token
+# PERSONAL de cada asesor (consola owner -> "Asesores remotos..."), nunca proxy_token.
+# El limite cuenta solo cobertura/score/direccion, por asesor. Reiniciar el servicio
+# tras cambiarlos.
+# redes_vpn:
+#   - "100.64.0.0/10"
+# limite_consultas_minuto: 30
+# limite_consultas_dia: 1500
+
 # URLs WinForce (no tocar salvo que cambien)
 winforce_base_url: "https://appwinforce.win.pe"
 winforce_controllers: "https://appwinforce.win.pe/controllers"

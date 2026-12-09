@@ -30,6 +30,9 @@ generator/private_key.pem
 validator_app/proxy/config.yaml
 validator_app/proxy/proxy_token.txt
 validator_app/proxy/admin_key.txt
+# Tokens personales de los asesores remotos (solo el hash, igual nunca al repo)
+validator_app/proxy/tokens_agentes.json
+validator_app/proxy/tokens_agentes.tmp
 
 # Proxy: generados por install_service.bat con rutas absolutas de la maquina.
 # La plantilla versionada es winsw.xml.example. winsw.exe es un binario descargado.

@@ -519,6 +519,62 @@ def preparar_extension_elevado(runner=subprocess.run) -> Path:
     return Path(_ejecutar_elevado([_FLAG_PREPARAR_EXT], runner=runner)["ruta"])
 
 
+_FLAG_ASESORES = "--asesores"
+_ACCIONES_ASESORES = ("listar", "crear", "revocar")
+_ID_ASESOR = re.compile(r"^ag-[0-9a-f]{8}$")
+
+
+def _correr_subcomando_asesores(accion: str, argumento: str, ruta_salida: str) -> int:
+    """Elevado: tokens_agentes.json tiene la ACL de config.yaml. Cada accion devuelve la
+    lista al dia, asi la consola pide un solo UAC por operacion."""
+    from validator_app.proxy import secretos, tokens_agentes
+
+    try:
+        ruta = secretos.ruta_instalacion() / tokens_agentes.ARCHIVO
+        resultado: dict = {}
+        if accion == "crear":
+            resultado["nuevo"] = tokens_agentes.crear(ruta, argumento)
+        elif accion == "revocar":
+            tokens_agentes.revocar(ruta, argumento)
+        resultado["agentes"] = tokens_agentes.listar(ruta)
+    except (secretos.SecretosError, tokens_agentes.TokensError) as exc:
+        resultado = {"error": str(exc)}
+    Path(ruta_salida).write_text(json.dumps(resultado, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+def listar_asesores_elevado(runner=subprocess.run) -> list[dict]:
+    return _ejecutar_elevado([_FLAG_ASESORES, "listar", "-"], runner=runner)["agentes"]
+
+
+def crear_asesor_elevado(nombre: str, runner=subprocess.run) -> dict:
+    """Devuelve {"nuevo": {id, nombre, token}, "agentes": [...]}. El nombre va en el
+    -ArgumentList de PowerShell: se valida (sin comillas) antes de pedir el UAC."""
+    from validator_app.proxy import tokens_agentes
+
+    try:
+        nombre = tokens_agentes.validar_nombre(nombre)
+    except tokens_agentes.TokensError as exc:
+        raise ValueError(str(exc)) from exc
+    return _ejecutar_elevado([_FLAG_ASESORES, "crear", nombre], runner=runner)
+
+
+def revocar_asesor_elevado(id_agente: str, runner=subprocess.run) -> list[dict]:
+    if not _ID_ASESOR.match(id_agente or ""):
+        raise ValueError(f"Identificador de asesor invalido: {id_agente!r}")
+    return _ejecutar_elevado([_FLAG_ASESORES, "revocar", id_agente], runner=runner)["agentes"]
+
+
+def filas_asesores(agentes: list[dict]) -> list[tuple[str, tuple[str, str, str]]]:
+    """(id, (nombre, estado, fecha de alta)) para la tabla; los activos primero."""
+    ordenados = sorted(agentes, key=lambda a: (not a.get("activo"), a.get("nombre", "").lower()))
+    filas = []
+    for a in ordenados:
+        estado = "Activo" if a.get("activo") else f"Revocado {(a.get('revocado') or '')[:10]}"
+        filas.append((a["id"], (a["nombre"], estado.strip(), (a.get("creado") or "")[:10])))
+    return filas
+
+
 def leer_secretos_elevado(runner=subprocess.run) -> dict:
     """Devuelve {"proxy_token": ..., "admin_key": ...} pidiendo elevacion via UAC."""
     return _ejecutar_elevado([_FLAG_LEER], runner=runner)
@@ -707,6 +763,12 @@ class OwnerApp(ttk.Window):
         ttk.Label(pie, text=f"Version: {version.BUILD_TAG}", bootstyle="secondary").pack(
             side="left"
         )
+        # En el pie y no en un panel propio: la consola ya roza el alto de una pantalla de
+        # 768 px (tarea 7g).
+        ttk.Button(
+            pie, text="Asesores remotos...", command=self.mostrar_asesores_remotos,
+            bootstyle="secondary",
+        ).pack(side="left", padx=(10, 0))
         self.btn_actualizar = ttk.Button(
             pie, text="Buscar actualizaciones", command=self.buscar_actualizacion,
             bootstyle="secondary",
@@ -858,6 +920,122 @@ class OwnerApp(ttk.Window):
             return
         if actual == valor_esperado:
             self.clipboard_clear()
+
+    def mostrar_asesores_remotos(self) -> None:
+        """Tokens personales de los asesores que entran por la VPN: alta, copia y baja."""
+        dialog = tk.Toplevel(self)
+        dialog.title("Asesores remotos (VPN)")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(
+            frame,
+            text=(
+                "Cada asesor remoto usa su propio token (⚙ → Configurar Proxy). Desde la\n"
+                "VPN el token compartido no sirve. Revocar corta solo a ese asesor."
+            ),
+            justify="left",
+        ).pack(anchor="w")
+
+        tabla = ttk.Treeview(
+            frame, columns=("nombre", "estado", "alta"), show="headings", height=8
+        )
+        for columna, titulo, ancho in (
+            ("nombre", "Asesor", 200), ("estado", "Estado", 150), ("alta", "Alta", 100)
+        ):
+            tabla.heading(columna, text=titulo)
+            tabla.column(columna, width=ancho, anchor="w")
+        tabla.pack(fill="x", pady=(10, 8))
+
+        alta = ttk.Frame(frame)
+        alta.pack(fill="x")
+        ttk.Label(alta, text="Nombre:").pack(side="left")
+        txt_nombre = ttk.Entry(alta, width=28)
+        txt_nombre.pack(side="left", padx=(6, 8))
+        btn_crear = ttk.Button(alta, text="Crear token")
+        btn_crear.pack(side="left")
+        btn_revocar = ttk.Button(alta, text="Revocar seleccionado", bootstyle="warning")
+        btn_revocar.pack(side="right")
+
+        ttk.Label(frame, text="Token nuevo (se muestra una sola vez):").pack(
+            anchor="w", pady=(12, 0)
+        )
+        fila_token = ttk.Frame(frame)
+        fila_token.pack(fill="x", pady=(3, 0))
+        txt_token = ttk.Entry(fila_token, font=("Consolas", 9), state="readonly")
+        txt_token.pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            fila_token, text="Copiar",
+            command=lambda: self._copiar_de_entry(
+                txt_token, "Asesores remotos", "Token copiado. Pásalo al asesor por privado."
+            ),
+        ).pack(side="left", padx=(8, 0))
+
+        botones = (btn_crear, btn_revocar)
+
+        def pintar(agentes: list[dict]) -> None:
+            tabla.delete(*tabla.get_children())
+            for id_agente, valores in filas_asesores(agentes):
+                tabla.insert("", "end", iid=id_agente, values=valores)
+
+        def en_hilo(trabajo, al_terminar) -> None:
+            for b in botones:
+                b.config(state="disabled")
+
+            def correr() -> None:
+                try:
+                    resultado = trabajo()
+                except Exception as exc:
+                    mensaje = str(exc)  # ver nota de mostrar_secreto
+                    self.after(0, lambda: messagebox.showerror(
+                        "Asesores remotos", mensaje, parent=dialog
+                    ))
+                else:
+                    self.after(0, lambda: al_terminar(resultado))
+                for b in botones:
+                    self.after(0, lambda b=b: b.config(state="normal"))
+
+            threading.Thread(target=correr, daemon=True).start()
+
+        def crear() -> None:
+            nombre = txt_nombre.get()
+            try:
+                from validator_app.proxy import tokens_agentes
+
+                tokens_agentes.validar_nombre(nombre)
+            except Exception as exc:
+                messagebox.showerror("Asesores remotos", str(exc), parent=dialog)
+                return
+
+            def listo(datos: dict) -> None:
+                pintar(datos["agentes"])
+                self._set_entry(txt_token, datos["nuevo"]["token"])
+                txt_nombre.delete(0, tk.END)
+
+            en_hilo(lambda: crear_asesor_elevado(nombre), listo)
+
+        def revocar() -> None:
+            seleccion = tabla.selection()
+            if not seleccion:
+                return
+            nombre = tabla.item(seleccion[0], "values")[0]
+            if not messagebox.askyesno(
+                "Asesores remotos",
+                f"¿Revocar el token de {nombre}? Dejará de poder consultar desde fuera.",
+                parent=dialog,
+            ):
+                return
+            en_hilo(lambda: revocar_asesor_elevado(seleccion[0]), pintar)
+
+        btn_crear.config(command=crear)
+        btn_revocar.config(command=revocar)
+        ttk.Button(frame, text="Cerrar", command=dialog.destroy, bootstyle="secondary").pack(
+            anchor="e", pady=(16, 0)
+        )
+        en_hilo(listar_asesores_elevado, pintar)
 
     def _set_entry(self, entry: ttk.Entry, valor: str) -> None:
         entry.config(state="normal")
@@ -1372,6 +1550,12 @@ def main() -> int:
             print(json.dumps({"error": mensaje}))
             return 1
         return _correr_subcomando_rotar(argv[1], argv[2])
+    if argv and argv[0] == _FLAG_ASESORES:
+        if len(argv) < 4 or argv[1] not in _ACCIONES_ASESORES:
+            mensaje = f"{_FLAG_ASESORES} requiere {_ACCIONES_ASESORES}, un argumento y la salida"
+            print(json.dumps({"error": mensaje}))
+            return 1
+        return _correr_subcomando_asesores(argv[1], argv[2], argv[3])
 
     OwnerApp().mainloop()
     return 0

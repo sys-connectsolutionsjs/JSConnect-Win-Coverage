@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from validator_app.core import api as core_api
 from validator_app.core import direccion, geo
-from validator_app.proxy import autologin
+from validator_app.proxy import autologin, tokens_agentes
 from validator_app.proxy.capas import CapasCache, CapasNoDisponiblesError
 from validator_app.proxy.config import ProxyConfig, get_config, reset_config
 from validator_app.proxy.geofinder import GeofinderEquifax
@@ -87,6 +87,13 @@ EVENTOS_LOG_PATH = Path(__file__).resolve().parents[2] / "logs" / "sesion_evento
 # secreto; vive junto al proxy (gitignored) para sobrevivir a los reinicios. Si falta o
 # es invalido se usa el perfil recomendado.
 FRENO_PATH = Path(__file__).resolve().parent / "autologin_freno.json"
+
+# Asesores remotos (tarea 7i): tokens personales junto a config.yaml (gitignored, los
+# escribe la consola owner con UAC) y bitacora de sus consultas, sin DNI ni coordenadas.
+TOKENS_AGENTES_PATH = Path(__file__).resolve().parent / tokens_agentes.ARCHIVO
+CONSULTAS_REMOTAS_LOG_PATH = (
+    Path(__file__).resolve().parents[2] / "logs" / "consultas_remotas.jsonl"
+)
 
 
 _RENOVAR_A_MANO = (
@@ -1271,6 +1278,27 @@ def get_version_cache() -> VersionCache:
     return _version_cache
 
 
+_verificador_tokens: tokens_agentes.VerificadorTokens | None = None
+_limite_consultas: tokens_agentes.LimiteConsultas | None = None
+
+
+def get_verificador_tokens() -> tokens_agentes.VerificadorTokens:
+    global _verificador_tokens
+    if _verificador_tokens is None:
+        _verificador_tokens = tokens_agentes.VerificadorTokens(TOKENS_AGENTES_PATH)
+    return _verificador_tokens
+
+
+def get_limite_consultas() -> tokens_agentes.LimiteConsultas:
+    global _limite_consultas
+    if _limite_consultas is None:
+        config = get_config()
+        _limite_consultas = tokens_agentes.LimiteConsultas(
+            config.limite_consultas_minuto, config.limite_consultas_dia
+        )
+    return _limite_consultas
+
+
 def _es_local(request: Request) -> None:
     host = request.client.host if request.client else ""
     if host not in ("127.0.0.1", "::1"):
@@ -1282,14 +1310,51 @@ async def verify_proxy_token(
     request: Request,
     x_proxy_token: Annotated[str | None, Header(alias="X-Proxy-Token")] = None,
 ) -> None:
+    """Token compartido (oficina) o token personal de asesor. Desde la VPN solo vale el
+    personal: un proxy_token filtrado no sirve fuera de la oficina."""
     config = get_config()
-    if x_proxy_token is None or not secrets.compare_digest(x_proxy_token, config.proxy_token):
+    client_ip = request.client.host if request.client else "unknown"
+    agente = get_verificador_tokens().verificar(x_proxy_token)
+    compartido = x_proxy_token is not None and secrets.compare_digest(
+        x_proxy_token, config.proxy_token
+    )
+    if agente is None and _ip_en_redes(client_ip, config.redes_vpn):
+        raise HTTPException(
+            status_code=401,
+            detail="Desde fuera de la oficina se necesita tu token personal de asesor",
+        )
+    if not (compartido or agente):
         raise HTTPException(status_code=401, detail="Token de proxy invalido")
 
-    # Validar IP en redes permitidas
-    client_ip = request.client.host if request.client else "unknown"
     if not _ip_in_allowed_networks(client_ip, config.allowed_networks):
         raise HTTPException(status_code=403, detail=f"IP no permitida: {client_ip}")
+    if agente is not None:
+        request.state.agente = agente
+
+
+async def limitar_consulta_agente(request: Request) -> None:
+    """Tope por asesor en las consultas que llegan a WinForce/Equifax (429 al pasarse)."""
+    agente = getattr(request.state, "agente", None)
+    if agente is not None and not get_limite_consultas().permitir(agente["id"]):
+        raise HTTPException(
+            status_code=429,
+            detail="Demasiadas consultas seguidas. Espera un minuto e intenta de nuevo.",
+        )
+
+
+def _registrar_consulta_remota(agente: dict, ruta: str, estado: int) -> None:
+    """Anota quien consulto y cuando. Best-effort; sin DNI, coordenadas ni query string."""
+    registro = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "agente": agente["id"],
+        "nombre": agente["nombre"],
+        "ruta": ruta,
+        "estado": estado,
+    }
+    with contextlib.suppress(Exception):
+        CONSULTAS_REMOTAS_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with CONSULTAS_REMOTAS_LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
 
 
 async def verify_admin_key(
@@ -1302,6 +1367,14 @@ async def verify_admin_key(
     config = get_config()
     if x_admin_key is None or not secrets.compare_digest(x_admin_key, config.admin_key):
         raise HTTPException(status_code=401, detail="Admin key invalida")
+
+
+def _ip_en_redes(ip_str: str, networks: list[str]) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+        return any(ip in ipaddress.ip_network(net) for net in networks)
+    except ValueError:
+        return False
 
 
 def _ip_in_allowed_networks(ip_str: str, networks: list[str]) -> bool:
@@ -1385,12 +1458,21 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def _bitacora_asesores(request: Request, call_next):
+    response = await call_next(request)
+    agente = request.scope.get("state", {}).get("agente")
+    if agente is not None:
+        _registrar_consulta_remota(agente, request.url.path, response.status_code)
+    return response
+
+
 # ==================== ENDPOINTS PUBLICOS (AGENTES) ====================
 
 @app.post(
     "/api/cobertura",
     response_model=CoberturaResponse,
-    dependencies=[Depends(verify_proxy_token)],
+    dependencies=[Depends(verify_proxy_token), Depends(limitar_consulta_agente)],
 )
 def api_cobertura(request: CoberturaRequest):
     proxy_api = get_proxy_api()
@@ -1401,7 +1483,7 @@ def api_cobertura(request: CoberturaRequest):
 @app.post(
     "/api/score",
     response_model=ScoreResponse,
-    dependencies=[Depends(verify_proxy_token)],
+    dependencies=[Depends(verify_proxy_token), Depends(limitar_consulta_agente)],
 )
 def api_score(request: ScoreRequest):
     proxy_api = get_proxy_api()
@@ -1415,7 +1497,10 @@ def api_score(request: ScoreRequest):
     return ScoreResponse(**result)
 
 
-@app.get("/api/direccion", dependencies=[Depends(verify_proxy_token)])
+@app.get(
+    "/api/direccion",
+    dependencies=[Depends(verify_proxy_token), Depends(limitar_consulta_agente)],
+)
 async def api_direccion(
     lat: Annotated[float, Query(ge=-90, le=90)],
     lon: Annotated[float, Query(ge=-180, le=180)],

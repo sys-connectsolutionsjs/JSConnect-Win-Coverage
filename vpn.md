@@ -2,10 +2,79 @@
 
 > Documento de **decisión** (2026-11-06). Reúne todas las alternativas evaluadas para que los
 > asesores que trabajan desde casa usen la app igual que los de la oficina. Sirve de base para el
-> documento Word con el que se elige. **No hay nada implementado todavía.**
+> documento Word con el que se elige. **Decidido el 2026-12-09** (sección siguiente); el paso a
+> paso para montarlo está en [docs/vpn-netbird.md](docs/vpn-netbird.md).
 >
 > Los precios salen de páginas de terceros a la fecha indicada: **confirmarlos en la página
 > oficial de cada proveedor antes de pagar o comprometerse** (ver [Fuentes](#13-fuentes)).
+
+---
+
+## Decisión (2026-12-09)
+
+**Se eligió la opción A: NetBird propio (edición Community, gratuita) en una VM de Oracle Cloud
+Always Free, con un subdominio gratuito de DuckDNS.** Costo: US$0.
+- Runbook para el owner (cuenta de Oracle, VM, puertos, instalación, panel, altas y bajas, copias,
+  piloto): [docs/vpn-netbird.md](docs/vpn-netbird.md).
+- Condiciones de la sección 10 que se mantienen: cuenta de Oracle en **Pay As You Go** con
+  **alerta de presupuesto de US$1**, **copias semanales** fuera de Oracle, política "Default"
+  borrada y una sola política `asesores-remotos → proxy` por TCP 8080.
+- **Requisito en la app** (sección 4, en desarrollo en paralelo): **tokens del proxy por asesor**,
+  revocables desde la consola owner, con límite de consultas y registro. Desde la VPN el proxy
+  acepta **solo** el token personal; el compartido de la oficina responde 401.
+- Respuesta a la pregunta 2 de la sección 12: **DuckDNS**, no un dominio propio.
+
+### Hallazgo verificado: la oficina está detrás de CGNAT
+- El router de la oficina (ONT **Huawei EG8145X6-10** que instala Win) tiene una **IP WAN privada
+  `10.124.x.x`**: Win aplica **CGNAT**, es decir, la oficina comparte una IP pública con otros
+  clientes y no tiene una propia.
+- Tampoco hay **IPv6 pública** que sirva como entrada alternativa.
+- Consecuencia: **nada desde internet puede iniciar una conexión hacia la oficina**. No es posible
+  montar WireGuard en el router ni abrir o reenviar puertos (*port forwarding*) hacia la PC del
+  proxy. Por eso hace falta un punto de encuentro **afuera** (la VM de Oracle), al que tanto la
+  oficina como los asesores se conectan **de salida**.
+- (La IP pública con la que sale la oficina no se anota aquí: el repo es público, y además no
+  serviría, porque no es exclusiva de la oficina.)
+
+### Corrección: la "aprobación de equipos" no viene en NetBird Community
+La sección 5.6 la daba por disponible. Según la documentación oficial
+(<https://docs.netbird.io/manage/peers/approve-peers>, 2026-12-09), *Peer approval* solo existe en
+NetBird Cloud Business o con la licencia Enterprise self-hosted. **Se reemplaza** por un grupo
+`pendientes` sin políticas: la setup key de los asesores los deja ahí y el owner los pasa a mano a
+`asesores-remotos` (detalle en [docs/vpn-netbird.md](docs/vpn-netbird.md), 6.2). El efecto es el
+mismo: nadie llega al proxy sin el visto bueno del owner.
+
+### Por qué no se eligieron las otras opciones
+
+| Opción | Por qué no |
+|---|---|
+| **B. Headscale propio en Oracle Free** | Técnicamente sirve y también cuesta US$0, pero **no tiene panel oficial**: las altas, bajas y reglas se hacen por comandos y editando un archivo ACL a mano, y los paneles de la comunidad pueden dejar de mantenerse. Para 100–200 asesores el owner prefiere el panel oficial de NetBird. Su ventaja (usar la app de Tailscale y poder pasar a Tailscale de pago) pesa poco, porque Tailscale de pago está fuera de presupuesto. |
+| **C. Cloudflare Tunnel** | Es la más simple para el asesor (no instala nada), pero **deja el proxy publicado en internet**: toda la seguridad descansa en nuestro token y en nuestro código, y cualquiera que consiga un token podría consultar datos crediticios desde cualquier parte del mundo. El portero de identidad (Cloudflare Access) es gratis solo **hasta 50 usuarios**; con 200 serían ~US$1,400 al mes. Además pide comprar un dominio. Solo se reconsideraría si muchos asesores se niegan a instalar la VPN, y siempre con tokens por asesor, límite y registro. |
+| **NetBird o Headscale en la propia PC del proxy** (con reenvío de puertos + DuckDNS) | **Imposible por el CGNAT**: no hay forma de recibir conexiones desde internet en la oficina. Aun sin CGNAT, un corte de luz o de internet en la oficina tumbaría a todos los remotos, y ninguno de los dos corre nativo en Windows. |
+| **WireGuard "pelado" en el router** | **Imposible por el CGNAT** (el router no tiene IP pública ni IPv6 pública). Además, la ONT de Win no ofrece WireGuard, serían 200 configuraciones a mano y aislar a los asesores entre sí sería difícil. |
+| **Abrir el proxy directo a internet** | **Imposible por el CGNAT** y, de todas formas, inseguro: token por HTTP, escaneos de bots y la PC del proxy dentro de la LAN de la oficina. |
+| **mTLS con certificados por asesor** | Necesita que el proxy reciba conexiones desde internet: **choca con el CGNAT**. Además exige desarrollo en la app. Queda como posible capa extra a futuro, por dentro de la VPN. |
+| **Tailscale gratis** | Solo 6 usuarios y solo para uso no comercial: no aplica a un call center. |
+| **Tailscale de pago / NetBird Cloud** | Cero mantenimiento, pero ~US$300–1,600 al mes según la cantidad de asesores: fuera del presupuesto de US$0. NetBird Cloud queda como salida de emergencia, porque los asesores usarían la misma app. |
+| **NetBird en un VPS de ~US$5 al mes** | No se descarta: es el **plan B** si Oracle no resulta viable (sin capacidad, cuenta rechazada o VM reclamada). Se restauran las mismas copias. Hoy no se elige solo porque Oracle cuesta US$0. |
+| **AnyDesk / TeamViewer** | Es control remoto de una PC, no una red: no permite que 100–200 asesores usen la app a la vez. |
+| **Pasar la app a web o PWA** | **No resuelve el acceso.** Una página web o PWA corre en el navegador del asesor y sigue necesitando llegar al proxy, que está detrás del CGNAT: el problema es el mismo. Para evitarlo habría que publicar el servidor en internet (como la opción C, con los mismos riesgos) o llevar a la nube la sesión de WinForce, que hoy vive en la oficina. Rehacer la interfaz cambia cómo se ve la app, no a dónde se conecta. |
+| **VPN hecha desde cero** | Inventar el cifrado es el error clásico de seguridad; NetBird ya es "WireGuard + una central propia", que es lo razonable (ver sección 8). |
+
+### Respaldo si NetBird resulta pesado: `wg-easy`
+Si NetBird da demasiado trabajo (actualizaciones, consumo, fallas en la VM de Oracle), el respaldo
+es **`wg-easy`**: WireGuard con un panel web sencillo, en un solo contenedor Docker, en la misma VM
+de Oracle (abre UDP 51820 y el puerto del panel en vez de 443/3478).
+- **Más simple** que NetBird: un archivo o código QR por asesor, que se importa en la app oficial
+  de WireGuard.
+- **Lo que se pierde**:
+  - no hay grupos ni políticas: aislar a los asesores entre sí y limitarlos al puerto 8080 se hace
+    con reglas `iptables` propias en la VM;
+  - todo el tráfico pasa por la VM (no es directo P2P); con 10 TB de salida al mes alcanza de sobra;
+  - no hay setup keys reutilizables: cada alta se genera a mano.
+- **Ajuste en el proxy**: su rango por defecto (`10.8.0.0/24`) ya entra en `allowed_networks`
+  (`10.0.0.0/8`), pero hay que **agregarlo a `redes_vpn`** del `config.yaml` para que desde ahí también
+  se exija el token personal.
 
 ---
 
@@ -219,7 +288,8 @@ La idea es que perder la máquina gratuita sea **una molestia de una hora, no un
      `netbird up --management-url https://<dominio> --setup-key <clave>`. Se le puede entregar
      un `.bat` que lo haga.
   3. Se activa la **aprobación de equipos**: cada equipo nuevo espera a que el owner lo acepte
-     en el panel.
+     en el panel. (**Corregido el 2026-12-09**: no viene en la edición Community; se reemplaza
+     por un grupo `pendientes`, ver "Decisión (2026-12-09)".)
 - **Reglas (lo más importante)**:
   - NetBird crea una política por defecto **"Default" (todos con todos)**. **Hay que borrarla**,
     o los asesores se verían entre sí.
