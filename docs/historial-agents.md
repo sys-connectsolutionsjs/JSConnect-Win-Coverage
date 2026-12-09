@@ -1237,3 +1237,40 @@ las 3 etapas del rediseño visual.** 219 tests, ruff limpio.
   2. Con la opción elegida: plan TDD de **tokens por asesor** (7i) y prueba piloto (PC del proxy + 2 remotos).
   3. Pendientes del 2026-11-03: "Reiniciar servicio" y medir la detección en `consulta_reintentada`; un día
      laboral sin el otro usuario de la cuenta; opinión de los asesores (7h).
+
+### Cierre de la sesión 2026-11-20 [CONTEXTO PARA LA SIGUIENTE — el agente se actualiza al abrir (Release v2026.11.20); prototipo de interfaz web a medias en la rama `worktree-prototipo-web`]
+
+- **Hecho en `main`** (TDD 704 → 754 tests, `ruff` limpio; commit `290d8bd` **con push**; `444972f` solo local):
+  - **El agente se actualiza al abrir, como Steam** (`updater/check.py::chequeo_inicio`, `gui/main_window.py::_inicio`):
+    antes de la activación busca la última versión y, si hay una, la instala sola; sin conexión avisa y deja entrar
+    (decisión del owner). Pregunta primero al proxy y luego a GitHub (timeout 5 s); en desarrollo no hace nada.
+  - **Proxy**: `GET /api/version` con caché de 10 min (`proxy/version_cache.py`, `ProxyClient.obtener_version`),
+    para que 25+ agentes no agoten los 60 consultas/hora de GitHub. Una descarga del proxy fuera de los Releases
+    de este repo se descarta.
+  - **`updater/download.py` endurecido**: exige el checksum SHA-256 del Release (antes, sin hash se instalaba sin
+    verificar) y lo compara sin distinguir mayúsculas (antes un hash en minúsculas fallaba siempre).
+  - **Release `v2026.11.20`** (tag en `290d8bd`): agente nuevo (SHA-256 `22369FAA…EF9E8068`) y consola owner reutilizada
+    (mismo hash que `v2026.11.03`, así no se reinstala en bucle).
+  - **Skill `modern-web-guidance`** instalada por el owner (plugin del marketplace `googlechrome`) con la telemetría
+    desactivada (`DISABLE_TELEMETRY=1` en `.claude/settings.json`, commit `444972f`).
+- **Hecho en la rama `worktree-prototipo-web`** (commit `19a5fa3`, **sin push**; trabajo en pausa a pedido del owner):
+  - Primer paso de un rediseño de la interfaz en HTML/CSS/JS (la app seguiría en Python y la ventana sería pywebview
+    sobre WebView2): galería de 5 variantes para elegir antes de decidir (bento, panel dividido, pasos, compacta,
+    tarjeta protagonista) en `validator_app/web/prototipos/`, con tokens, base y núcleo JS compartidos.
+  - Los datos de ejemplo (todos ficticios) se comparan en los tests con `zonas.py`, `ficha.py` y `main_window.py`, y la
+    lógica del núcleo JS se ejecuta con node y se compara con Python (score, coordenadas, tipo de documento, sesión).
+  - Hallazgo: el `.exe` publicado de Data_Processor_Pro es CustomTkinter, no HTML; su HTML está en una versión Tauri que
+    nunca se compiló. No hay empaquetado web previo que reutilizar.
+- **Estado de las pruebas (auditoría del cierre)**: en la rama, `pytest` 869 pasan y **9 fallan** (todos de
+  `tests/test_web_prototipos.py`: faltan `index.html`, `galeria.css` y `README.md` de la galería, más 2 fallas reales)
+  y `ruff check .` da **17 errores** (`tests/test_web_nucleo_js.py`). En `main`: 754 en verde. **El cierre se hizo sobre
+  ese estado por decisión del owner**; nada del prototipo se da por completado.
+- **Sin probar**: la actualización obligatoria con un `.exe` real; ninguna de las 5 páginas del prototipo se ha abierto en
+  un navegador (layout, contraste, transiciones de vista, `<details>` animado, copiado, diálogos).
+- **Siguiente paso**:
+  1. (Hecho 2026-12-09: la rama y `main` ya están en origin.)
+  2. Actualizar el proxy (`/api/version`) y probar la actualización al abrir con un `.exe` real (tarea 12).
+  3. Retomar el prototipo (tarea 13): crear los 3 archivos de la galería, dejar los tests y `ruff` en verde, revisar las
+     5 variantes en un Chromium real con Playwright y elegir una (o una mezcla) con el owner.
+  4. Pendientes de cierres anteriores: "Reiniciar servicio" (confirmación de 1 s), quién usa la cuenta del proxy,
+     opinión de los asesores sobre las tarjetas (7h), elegir la VPN (7i).

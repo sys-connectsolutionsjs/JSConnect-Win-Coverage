@@ -24,6 +24,18 @@ nuevo arriba. Este archivo nunca se borra; solo crece.
 
 
 
+
+### 2026-12-09 — Sesión — Asesores remotos: NetBird propio (la oficina está en CGNAT) y tokens por asesor (v2026.12.09)
+Snapshot completo: [resumenes/2026-12-09.md](resumenes/2026-12-09.md)
+- **Qué**: se revisó el router de la oficina (Huawei de Win) y se confirmó **CGNAT** (IP WAN privada `10.124.x.x`, sin IPv6 pública). WireGuard en el router o con reenvío de puertos no es posible, y pasar la app a web o PWA no lo resuelve.
+- **Decisión**: NetBird propio (WireGuard con panel web) en Oracle Cloud Always Free + DuckDNS, US$0, para que lo administre también el sucesor del owner. Cuenta de Oracle: Corporate, región Santiago.
+- **Código (TDD)**: token personal por asesor, revocable (`proxy/tokens_agentes.py`, solo el SHA-256). Desde la VPN el token compartido da 401; tope de 30 por minuto y 1500 por día; registro en `logs/consultas_remotas.jsonl` sin DNI.
+- **Consola owner**: botón "Asesores remotos..." en el pie, sin endpoints HTTP nuevos (la consola escribe el archivo con UAC). Agente: mensajes claros para el 429 y el token rechazado.
+- **Docs**: runbook [docs/vpn-netbird.md](docs/vpn-netbird.md) y decisión en [vpn.md](vpn.md). La edición Community de NetBird no aprueba equipos: se usa un grupo `pendientes`. Se retiraron de los docs las IP públicas de la oficina.
+- **Tests**: 754 → 795 en verde; `ruff` limpio en el repo (los 17 errores son del worktree local del prototipo web).
+- **Commits y Release**: `c964bca` (cierre del 2026-11-20) y `033b82e`, con push. **Release `v2026.12.09`** con agente y consola owner nuevos; los SHA-256 coinciden.
+- **Falta**: actualizar el proxy de la oficina, montar la VPN siguiendo el runbook y el piloto con 2 asesores.
+
 ### 2026-11-20 — Sesión — El agente se actualiza al abrir (v2026.11.20) y prototipo de interfaz web en pausa
 Snapshot completo: [resumenes/2026-11-20.md](resumenes/2026-11-20.md)
 - **Qué**: antes de la activación, el agente busca la última versión y la instala sola (estilo Steam). Pregunta primero al proxy (`GET /api/version`, caché de 10 min, para no agotar los 60 consultas/hora de GitHub) y luego a GitHub; sin conexión avisa y deja entrar.

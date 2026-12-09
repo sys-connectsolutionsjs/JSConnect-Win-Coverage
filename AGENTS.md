@@ -234,9 +234,9 @@ está en `.gitignore`):
     proxy rápido entre dos PC.
 15. **[SkillsPropuestas.md](SkillsPropuestas.md)**: cola de tareas repetitivas que podrían volverse
     skills personalizadas.
-16. **[vpn.md](vpn.md)**: documento de decisión (2026-11-06, sin implementar) con todas las formas de
-    llevar el proxy a los asesores remotos (NetBird/Headscale en Oracle Free, Cloudflare Tunnel, etc.),
-    costos, riesgos y la recomendación del owner (NetBird propio).
+16. **[vpn.md](vpn.md)**: documento de decisión (2026-11-06; **decidido el 2026-12-09: NetBird propio en Oracle
+    Free**, la oficina está en CGNAT) con todas las formas de llevar el proxy a los asesores remotos, costos y
+    riesgos. El paso a paso está en [docs/vpn-netbird.md](docs/vpn-netbird.md).
 
 Convención para MD futuros: cuando una fase o plan genere un documento nuevo (ej:
 DecisionesArquitectura.md, ManualOperador.md), se registra AQUÍ su existencia, propósito
@@ -331,11 +331,11 @@ ResumenDelDia.md -> `resumenes/`) hay que ajustar las rutas relativas; en
       `10.124.x.x`): WireGuard en el router o con reenvío de puertos no es posible;
     - **elegido NetBird propio en Oracle Cloud Always Free** + DuckDNS (US$0);
     - **tokens por asesor HECHOS** (`proxy/tokens_agentes.py`, consola owner → "Asesores remotos...", límite
-      y `logs/consultas_remotas.jsonl`; 795 tests), **sin commit ni Release** todavía.
+      y `logs/consultas_remotas.jsonl`; 795 tests), en `033b82e` y en el **Release `v2026.12.09`** (agente + owner nuevos).
     - Runbook escrito en [`docs/vpn-netbird.md`](docs/vpn-netbird.md) y la decisión, en [`vpn.md`](vpn.md).
     - **Falta**: montar la VM y el panel siguiendo el runbook ([`PlanesAprobados.md`](PlanesAprobados.md)
-      → "Asesores remotos por NetBird propio"), un Release que actualice el proxy y el agente (mensajes 429/401),
-      y el piloto con 2 asesores.
+      → "Asesores remotos por NetBird propio"), actualizar el proxy de la oficina con el código de `v2026.12.09`
+      ([`docs/proxy-deploy.md`](docs/proxy-deploy.md)) y el piloto con 2 asesores.
     - Reemplaza al Tailscale de 7d para lo "online".
 7e. **Cobertura observada** (TDD): el proxy registra cada `validar_cobertura` real (SQLite,
     gitignored), marca discrepancias con la capa local y las sirve como capa en `/api/capas`;
@@ -360,43 +360,49 @@ ResumenDelDia.md -> `resumenes/`) hay que ajustar las rutas relativas; en
     la variante antes de la Fase B (conectar con Python).
 
 ## Historial (bitácora del proyecto)
-> El historial por fases y los cierres de sesión anteriores (2026-08-18 → 2026-11-06) están en
+> El historial por fases y los cierres de sesión anteriores (2026-08-18 → 2026-11-20) están en
 > [`docs/historial-agents.md`](docs/historial-agents.md). Aquí queda **solo el último cierre**;
 > al escribir el siguiente, este se mueve a ese archivo (ver su cabecera).
 
-### Cierre de la sesión 2026-11-20 [CONTEXTO PARA LA SIGUIENTE — el agente se actualiza al abrir (Release v2026.11.20); prototipo de interfaz web a medias en la rama `worktree-prototipo-web`]
+### Cierre de la sesión 2026-12-09 [CONTEXTO PARA LA SIGUIENTE — remotos por NetBird propio (la oficina está en CGNAT); tokens por asesor en el Release v2026.12.09; falta montar la VPN y actualizar el proxy]
 
-- **Hecho en `main`** (TDD 704 → 754 tests, `ruff` limpio; commit `290d8bd` **con push**; `444972f` solo local):
-  - **El agente se actualiza al abrir, como Steam** (`updater/check.py::chequeo_inicio`, `gui/main_window.py::_inicio`):
-    antes de la activación busca la última versión y, si hay una, la instala sola; sin conexión avisa y deja entrar
-    (decisión del owner). Pregunta primero al proxy y luego a GitHub (timeout 5 s); en desarrollo no hace nada.
-  - **Proxy**: `GET /api/version` con caché de 10 min (`proxy/version_cache.py`, `ProxyClient.obtener_version`),
-    para que 25+ agentes no agoten los 60 consultas/hora de GitHub. Una descarga del proxy fuera de los Releases
-    de este repo se descarta.
-  - **`updater/download.py` endurecido**: exige el checksum SHA-256 del Release (antes, sin hash se instalaba sin
-    verificar) y lo compara sin distinguir mayúsculas (antes un hash en minúsculas fallaba siempre).
-  - **Release `v2026.11.20`** (tag en `290d8bd`): agente nuevo (SHA-256 `22369FAA…EF9E8068`) y consola owner reutilizada
-    (mismo hash que `v2026.11.03`, así no se reinstala en bucle).
-  - **Skill `modern-web-guidance`** instalada por el owner (plugin del marketplace `googlechrome`) con la telemetría
-    desactivada (`DISABLE_TELEMETRY=1` en `.claude/settings.json`, commit `444972f`).
-- **Hecho en la rama `worktree-prototipo-web`** (commit `19a5fa3`, **sin push**; trabajo en pausa a pedido del owner):
-  - Primer paso de un rediseño de la interfaz en HTML/CSS/JS (la app seguiría en Python y la ventana sería pywebview
-    sobre WebView2): galería de 5 variantes para elegir antes de decidir (bento, panel dividido, pasos, compacta,
-    tarjeta protagonista) en `validator_app/web/prototipos/`, con tokens, base y núcleo JS compartidos.
-  - Los datos de ejemplo (todos ficticios) se comparan en los tests con `zonas.py`, `ficha.py` y `main_window.py`, y la
-    lógica del núcleo JS se ejecuta con node y se compara con Python (score, coordenadas, tipo de documento, sesión).
-  - Hallazgo: el `.exe` publicado de Data_Processor_Pro es CustomTkinter, no HTML; su HTML está en una versión Tauri que
-    nunca se compiló. No hay empaquetado web previo que reutilizar.
-- **Estado de las pruebas (auditoría del cierre)**: en la rama, `pytest` 869 pasan y **9 fallan** (todos de
-  `tests/test_web_prototipos.py`: faltan `index.html`, `galeria.css` y `README.md` de la galería, más 2 fallas reales)
-  y `ruff check .` da **17 errores** (`tests/test_web_nucleo_js.py`). En `main`: 754 en verde. **El cierre se hizo sobre
-  ese estado por decisión del owner**; nada del prototipo se da por completado.
-- **Sin probar**: la actualización obligatoria con un `.exe` real; ninguna de las 5 páginas del prototipo se ha abierto en
-  un navegador (layout, contraste, transiciones de vista, `<details>` animado, copiado, diálogos).
+- **Hallazgo verificado en el router con Chrome** (el owner inició sesión; Claude solo miró):
+  - es el Huawei EG8145X6-10 de Win, con IP WAN `10.124.x.x` (privada, distinta de la pública): **CGNAT**;
+  - no hay IPv6 pública.
+  - Por eso WireGuard en el router o con reenvío de puertos **no es posible**. Pasar la app a web o PWA tampoco lo
+    resuelve: el navegador también tendría que llegar al proxy. El agente ya permite cambiar la URL y el token en ⚙,
+    así que no hace falta reescribirlo.
+- **Decisión del owner**: **NetBird propio** (WireGuard con panel web oficial) en **Oracle Cloud Always Free** +
+  DuckDNS, US$0. Se prefirió a "WireGuard puro + script" para que lo pueda administrar su sucesor.
+  - Cuenta de Oracle en curso: tipo **Corporate** (a nombre de la empresa) y región **Santiago**.
+  - La edición Community de NetBird no trae "aprobación de equipos": se usa un grupo `pendientes` sin políticas.
+- **Hecho en código** (TDD 754 → 795 tests, `ruff` limpio en el repo; commit `033b82e`, con push):
+  - `validator_app/proxy/tokens_agentes.py`: token personal por asesor (solo el SHA-256, ACL de SYSTEM+Admins,
+    relectura por mtime) y límite por asesor.
+  - `server.verify_proxy_token`: desde `redes_vpn` (`100.64.0.0/10`) solo vale el token personal; el compartido
+    responde 401. La LAN no cambia.
+  - 429 por asesor en cobertura, score y dirección (30 por minuto y 1500 por día, configurable).
+  - Registro en `logs/consultas_remotas.jsonl`, sin DNI ni coordenadas.
+  - Agente: `ProxyLimiteError`, el 401 muestra el motivo y `zonas.linea_estado` ya no culpa a WinForce.
+  - Consola owner: botón **"Asesores remotos..."** en el pie (crear, copiar una vez, revocar; un UAC por operación).
+    **Sin** endpoints `/admin/agentes`: la consola escribe el archivo, como con `config.yaml`.
+  - Docs: [`docs/vpn-netbird.md`](docs/vpn-netbird.md) (runbook nuevo, en el mapa), [`vpn.md`](vpn.md) (decisión),
+    arquitectura, README (es/en), `README_PROXY.md`, escalabilidad remota y `config.yaml.example`. Se retiraron de
+    la documentación las IP públicas de la oficina.
+- **Release `v2026.12.09`** (tag en `033b82e`, `latest`): agente nuevo y consola owner nueva. Los SHA-256 de
+  GitHub coinciden con las notas.
+- Commit `c964bca`: cierre y rotación del 2026-11-20 (venían preparados de antes).
+- **Estado de las pruebas**: `pytest` 795 en verde en `main`. `ruff check .` limpio salvo 17 errores dentro de
+  `.claude/worktrees/prototipo-web/` (worktree local de la rama en pausa, fuera de git; ya conocidos).
+- **Sin probar**: nada de la VPN existe todavía. Los tokens están probados solo con tests y con el diálogo real con
+  datos de ejemplo, no contra el proxy de la oficina, que **aún corre el código viejo**.
+- **Quedan** IP públicas de la oficina en `tests/test_proxy.py:899` (ejemplo de rechazo) y en
+  `resumenes/2026-09-18.md` (inmutable); además siguen en el historial de git.
 - **Siguiente paso**:
-  1. (Hecho 2026-12-09: la rama y `main` ya están en origin.)
-  2. Actualizar el proxy (`/api/version`) y probar la actualización al abrir con un `.exe` real (tarea 12).
-  3. Retomar el prototipo (tarea 13): crear los 3 archivos de la galería, dejar los tests y `ruff` en verde, revisar las
-     5 variantes en un Chromium real con Playwright y elegir una (o una mezcla) con el owner.
-  4. Pendientes de cierres anteriores: "Reiniciar servicio" (confirmación de 1 s), quién usa la cuenta del proxy,
-     opinión de los asesores sobre las tarjetas (7h), elegir la VPN (7i).
+  1. **Actualizar el proxy de la oficina** con el código de `v2026.12.09` (`tools/empaquetar_actualizacion_proxy.ps1`
+     + `robocopy`, ver [`docs/proxy-deploy.md`](docs/proxy-deploy.md)). Activa los tokens y `/api/version` (tarea 12).
+  2. Owner: terminar la cuenta de Oracle (cambiar la contraseña que quedó a la vista, doble factor, Pay As You Go,
+     alerta de US$1) y seguir el runbook, pasos 2 a 7.
+  3. Piloto con 2 asesores (runbook, pasos 8 y 11), copias semanales con un simulacro de restauración (paso 10) y
+     despliegue por tandas.
+  4. Pendientes anteriores: prototipo web (13), actualización al abrir con un `.exe` real (12), tarjetas (7h).

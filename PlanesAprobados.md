@@ -727,7 +727,7 @@ WAN privada `10.124.x.x` (CGNAT) y no hay IPv6 pública. Por eso WireGuard en el
 **Decisión del owner**: NetBird propio (WireGuard con panel web oficial) en Oracle Cloud Always Free + DuckDNS,
 US$0, para que lo pueda administrar quien lo reemplace. Detalle de riesgos en [`vpn.md`](vpn.md).
 
-- **Fase B — tokens por asesor (código, TDD): HECHA 2026-12-09, sin commit todavía.**
+- **Fase B — tokens por asesor (código, TDD): HECHA 2026-12-09** (`033b82e`, Release `v2026.12.09`). **Falta** actualizar el proxy de la oficina con ese código.
   - `proxy/tokens_agentes.py`: alta y baja, solo el SHA-256, ACL, relectura por mtime y límite por asesor.
   - `server.verify_proxy_token`: desde `redes_vpn` solo vale el token personal; registro en
     `logs/consultas_remotas.jsonl`.
